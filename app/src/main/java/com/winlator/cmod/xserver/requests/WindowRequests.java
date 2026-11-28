@@ -1,7 +1,6 @@
 package com.winlator.cmod.xserver.requests;
 
 import android.util.Log;
-import com.winlator.cmod.xserver.errors.BadAlloc;
 
 import static com.winlator.cmod.xserver.XClientRequestHandler.RESPONSE_CODE_SUCCESS;
 
@@ -55,23 +54,15 @@ public abstract class WindowRequests {
             throw new BadValue(0);
         }
 
-        long requiredBytes = (long) rawWidth * rawHeight * 4L;
-
-        if (rawWidth > Short.MAX_VALUE ||
-                rawHeight > Short.MAX_VALUE ||
-                requiredBytes > Integer.MAX_VALUE) {
-
-            Log.e("AdobeFix",
-                    "Unsupported Window dimensions: id=" + windowId
+        if (rawWidth > WindowManager.MAX_WINDOW_SIZE || rawHeight > WindowManager.MAX_WINDOW_SIZE) {
+            Log.w("AdobeFix",
+                    "Clamping CreateWindow size: id=" + windowId
                     + ", width=" + rawWidth
-                    + ", height=" + rawHeight
-                    + ", bytes=" + requiredBytes);
-
-            throw new BadAlloc();
+                    + ", height=" + rawHeight);
         }
 
-        short width = (short) rawWidth;
-        short height = (short) rawHeight;
+        short width = (short) Math.min(rawWidth, WindowManager.MAX_WINDOW_SIZE);
+        short height = (short) Math.min(rawHeight, WindowManager.MAX_WINDOW_SIZE);
         
         int windowClassId = inputStream.readShort() & 0xFFFF;
 

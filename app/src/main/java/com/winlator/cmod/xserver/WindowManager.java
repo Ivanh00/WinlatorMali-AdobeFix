@@ -4,7 +4,6 @@ import android.util.SparseArray;
 
 import android.util.Log;
 import com.winlator.cmod.xserver.errors.BadValue;
-import com.winlator.cmod.xserver.errors.BadAlloc;
 
 import com.winlator.cmod.xconnector.XInputStream;
 import com.winlator.cmod.xserver.errors.BadIdChoice;
@@ -26,6 +25,9 @@ import java.util.List;
 
 public class WindowManager extends XResourceManager {
     public enum FocusRevertTo {NONE, POINTER_ROOT, PARENT}
+    // Wine clamps X window sizes to 65535, which overflows the signed 16-bit sizes used here.
+    // Windows larger than this are clamped (not rejected) so the X client keeps running.
+    public static final int MAX_WINDOW_SIZE = 16384;
     public final Window rootWindow;
     private final SparseArray<Window> windows = new SparseArray<>();
     public final DrawableManager drawableManager;
@@ -286,26 +288,15 @@ public class WindowManager extends XResourceManager {
             throw new BadValue(0);
         }
 
-        long requiredBytes =
-                (long) rawWidth * rawHeight * 4L;
-
-        if (rawWidth > Short.MAX_VALUE ||
-                rawHeight > Short.MAX_VALUE ||
-                (window.isInputOutput() &&
-                requiredBytes > Integer.MAX_VALUE)) {
-
-            Log.e("AdobeFix",
-                    "Unsupported ConfigureWindow allocation: id="
-                    + window.id
+        if (rawWidth > MAX_WINDOW_SIZE || rawHeight > MAX_WINDOW_SIZE) {
+            Log.w("AdobeFix",
+                    "Clamping ConfigureWindow size: id=" + window.id
                     + ", width=" + rawWidth
-                    + ", height=" + rawHeight
-                    + ", bytes=" + requiredBytes);
-
-            throw new BadAlloc();
+                    + ", height=" + rawHeight);
         }
 
-        short width = (short) rawWidth;
-        short height = (short) rawHeight;
+        short width = (short) Math.min(rawWidth, MAX_WINDOW_SIZE);
+        short height = (short) Math.min(rawHeight, MAX_WINDOW_SIZE);
 
 
         Window parent = window.getParent();
