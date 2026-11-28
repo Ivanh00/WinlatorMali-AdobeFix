@@ -1,6 +1,7 @@
 package com.winlator.cmod.xserver;
 
 import android.graphics.Bitmap;
+import android.util.Log;
 
 import com.winlator.cmod.core.Callback;
 import com.winlator.cmod.math.Mathf;
@@ -41,6 +42,22 @@ public class Drawable extends XResource {
 
     public Drawable(int id, int width, int height, Visual visual, int format) {
         super(id);
+
+        long requestedBytes = (long) width * height * 4L;
+
+        if (width <= 0 || height <= 0 ||
+                width > Short.MAX_VALUE ||
+                height > Short.MAX_VALUE ||
+                requestedBytes > Integer.MAX_VALUE) {
+
+            Log.e("AdobeFix",
+                    "Invalid Drawable: id=" + id +
+                    ", width=" + width +
+                    ", height=" + height +
+                    ", format=" + format +
+                    ", bytes=" + requestedBytes);
+        }
+
         this.width = (short)width;
         this.height = (short)height;
         this.visual = visual;
