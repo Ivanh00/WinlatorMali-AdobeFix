@@ -244,27 +244,24 @@ public class WindowManager extends XResourceManager {
         short x = window.getX();
         short y = window.getY();
         int rawWidth = window.getWidth();
-int rawHeight = window.getHeight();
+        int rawHeight = window.getHeight();
         short borderWidth = window.getBorderWidth();
         Window sibling = null;
         Window.StackMode stackMode = null;
 
         for (int index : valueMask) {
-            case Window.FLAG_WIDTH:
-    rawWidth = inputStream.readInt() & 0xFFFF;
-    break;
-case Window.FLAG_HEIGHT:
-    rawHeight = inputStream.readInt() & 0xFFFF;
-    break;
+            switch (index) {
+                case Window.FLAG_X:
+                    x = (short)inputStream.readInt();
+                    break;
                 case Window.FLAG_Y:
                     y = (short)inputStream.readInt();
                     break;
                 case Window.FLAG_WIDTH:
-    rawWidth = inputStream.readInt() & 0xFFFF;
-    break;
-case Window.FLAG_HEIGHT:
-    rawHeight = inputStream.readInt() & 0xFFFF;
-    break;
+                    rawWidth = inputStream.readInt() & 0xFFFF;
+                    break;
+                case Window.FLAG_HEIGHT:
+                    rawHeight = inputStream.readInt() & 0xFFFF;
                     break;
                 case Window.FLAG_BORDER_WIDTH:
                     borderWidth = (short)inputStream.readInt();

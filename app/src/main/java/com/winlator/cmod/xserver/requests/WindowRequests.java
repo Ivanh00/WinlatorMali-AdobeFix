@@ -43,9 +43,35 @@ public abstract class WindowRequests {
 
         short x = inputStream.readShort();
         short y = inputStream.readShort();
-        short width = inputStream.readShort();
-        short height = inputStream.readShort();
+        int rawWidth = inputStream.readShort() & 0xFFFF;
+        int rawHeight = inputStream.readShort() & 0xFFFF;
         short borderWidth = inputStream.readShort();
+
+        if (rawWidth == 0 || rawHeight == 0) {
+            Log.e("AdobeFix",
+                    "Invalid Window dimensions: "
+                    + rawWidth + "x" + rawHeight);
+
+            throw new BadValue(0);
+        }
+
+        long requiredBytes = (long) rawWidth * rawHeight * 4L;
+
+        if (rawWidth > Short.MAX_VALUE ||
+                rawHeight > Short.MAX_VALUE ||
+                requiredBytes > Integer.MAX_VALUE) {
+
+            Log.e("AdobeFix",
+                    "Unsupported Window dimensions: id=" + windowId
+                    + ", width=" + rawWidth
+                    + ", height=" + rawHeight
+                    + ", bytes=" + requiredBytes);
+
+            throw new BadAlloc();
+        }
+
+        short width = (short) rawWidth;
+        short height = (short) rawHeight;
         
         int windowClassId = inputStream.readShort() & 0xFFFF;
 
@@ -134,35 +160,8 @@ public abstract class WindowRequests {
     public static void reparentWindow(XClient client, XInputStream inputStream, XOutputStream outputStream) throws XRequestError {
         int windowId = inputStream.readInt();
         int parentId = inputStream.readInt();
-        
-        int rawWidth = inputStream.readShort() & 0xFFFF;
-        int rawHeight = inputStream.readShort() & 0xFFFF;
-
-        if (rawWidth == 0 || rawHeight == 0) {
-            Log.e("AdobeFix",
-                    "Invalid Window dimensions: "
-                    + rawWidth + "x" + rawHeight);
-
-            throw new BadValue(0);
-        }
-
-        long requiredBytes = (long) rawWidth * rawHeight * 4L;
-
-        if (rawWidth > Short.MAX_VALUE ||
-                rawHeight > Short.MAX_VALUE ||
-                requiredBytes > Integer.MAX_VALUE) {
-
-            Log.e("AdobeFix",
-                    "Unsupported Window dimensions: id=" + windowId
-                    + ", width=" + rawWidth
-                    + ", height=" + rawHeight
-                    + ", bytes=" + requiredBytes);
-
-            throw new BadAlloc();
-        }
-
-        short width = (short) rawWidth;
-        short height = (short) rawHeight;
+        short x = inputStream.readShort();
+        short y = inputStream.readShort();
 
 
         Window window = client.xServer.windowManager.getWindow(windowId);
