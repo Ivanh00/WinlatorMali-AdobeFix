@@ -1,5 +1,9 @@
 package com.winlator.cmod.xserver.requests;
 
+import android.util.Log;
+import com.winlator.cmod.xserver.errors.BadValue;
+import com.winlator.cmod.xserver.errors.BadAlloc;
+
 import static com.winlator.cmod.xserver.XClientRequestHandler.RESPONSE_CODE_SUCCESS;
 
 import com.winlator.cmod.xconnector.XInputStream;
@@ -64,21 +68,89 @@ public abstract class DrawRequests {
         }
     }
 
-    public static void getImage(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
-        Format format = Format.values()[client.getRequestData()];
+    
+    public static void getImage(
+            XClient client,
+            XInputStream inputStream,
+            XOutputStream outputStream)
+            throws IOException, XRequestError {
+
+        int formatId = client.getRequestData() & 0xFF;
+
         int drawableId = inputStream.readInt();
         short x = inputStream.readShort();
         short y = inputStream.readShort();
-        short width = inputStream.readShort();
-        short height = inputStream.readShort();
+
+        int rawWidth = inputStream.readShort() & 0xFFFF;
+        int rawHeight = inputStream.readShort() & 0xFFFF;
+
         inputStream.skip(4);
 
-        if (format != Format.Z_PIXMAP) throw new UnsupportedOperationException("Only Z_PIXMAP is supported.");
+        if (formatId != Format.XY_PIXMAP.ordinal() &&
+                formatId != Format.Z_PIXMAP.ordinal()) {
+            throw new BadValue(formatId);
+        }
 
-        Drawable drawable =  client.xServer.drawableManager.getDrawable(drawableId);
-        if (drawable == null) throw new BadDrawable(drawableId);
-        int visualId = client.xServer.pixmapManager.getPixmap(drawableId) == null ? drawable.visual.id : 0;
-        ByteBuffer data = drawable.getImage(x, y, width, height);
+        if (formatId != Format.Z_PIXMAP.ordinal()) {
+            Log.e("AdobeFix",
+                    "Unsupported GetImage format: " + formatId);
+            throw new BadMatch();
+        }
+
+        Drawable drawable =
+                client.xServer.drawableManager.getDrawable(drawableId);
+
+        if (drawable == null)
+            throw new BadDrawable(drawableId);
+
+        long requiredBytes =
+                (long) rawWidth * rawHeight * 4L;
+
+        if (rawWidth > Short.MAX_VALUE ||
+                rawHeight > Short.MAX_VALUE ||
+                requiredBytes > Integer.MAX_VALUE) {
+
+            Log.e("AdobeFix",
+                    "Unsupported GetImage allocation: id=" + drawableId
+                    + ", width=" + rawWidth
+                    + ", height=" + rawHeight
+                    + ", bytes=" + requiredBytes);
+
+            throw new BadAlloc();
+        }
+
+        if (x < 0 || y < 0 ||
+                x + rawWidth > drawable.width ||
+                y + rawHeight > drawable.height) {
+
+            Log.e("AdobeFix",
+                    "GetImage outside drawable: id=" + drawableId
+                    + ", x=" + x
+                    + ", y=" + y
+                    + ", width=" + rawWidth
+                    + ", height=" + rawHeight
+                    + ", drawableWidth=" + drawable.width
+                    + ", drawableHeight=" + drawable.height);
+
+            throw new BadMatch();
+        }
+
+        short width = (short) rawWidth;
+        short height = (short) rawHeight;
+
+        int visualId =
+                client.xServer.pixmapManager.getPixmap(drawableId)
+                == null ? drawable.visual.id : 0;
+
+        ByteBuffer data;
+
+        if (width == 0 || height == 0) {
+            data = ByteBuffer.allocateDirect(0);
+        }
+        else {
+            data = drawable.getImage(x, y, width, height);
+        }
+
         int length = data.limit();
 
         try (XStreamLock lock = outputStream.lock()) {
@@ -89,9 +161,13 @@ public abstract class DrawRequests {
             outputStream.writeInt(visualId);
             outputStream.writePad(20);
             outputStream.write(data);
-            if ((-length & 3) > 0) outputStream.writePad(-length & 3);
+
+            if ((-length & 3) > 0)
+                outputStream.writePad(-length & 3);
         }
     }
+
+
 
     public static void copyArea(XClient client, XInputStream inputStream, XOutputStream outputStream) throws XRequestError {
         int srcDrawableId = inputStream.readInt();
