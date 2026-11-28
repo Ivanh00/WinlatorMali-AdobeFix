@@ -190,11 +190,14 @@ public class XClientRequestHandler implements RequestHandler {
                         WindowRequests.destroyWindow(client, inputStream, outputStream);
                     }
                     break;
+                
                 case ClientOpcodes.DESTROY_SUB_WINDOWS:
                     try (XLock lock = client.xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.DRAWABLE_MANAGER, XServer.Lockable.INPUT_DEVICE)) {
                         WindowRequests.destroySubWindows(client, inputStream, outputStream);
                     }
+                    break;
                 case ClientOpcodes.REPARENT_WINDOW:
+
                     try (XLock lock = client.xServer.lock(XServer.Lockable.WINDOW_MANAGER)) {
                         WindowRequests.reparentWindow(client, inputStream, outputStream);
                     }
@@ -461,11 +464,19 @@ public class XClientRequestHandler implements RequestHandler {
                     break;
             }
         }
+        
         catch (XRequestError e) {
-            Log.e("XClientRequestHandler", "XRequestError for opcode " + opcode + ": " + e.getClass().getSimpleName() + " - " + e.getMessage());
+            Log.e("AdobeFix",
+                    "X11 request error: opcode=" + (opcode & 0xFF)
+                    + ", sequence=" + client.getSequenceNumber()
+                    + ", error=" + e.getClass().getSimpleName()
+                    + ", code=" + e.getCode()
+                    + ", data=" + e.getData());
+
             client.skipRequest();
             e.sendError(client, opcode);
         }
+
 
         return true;
     }
