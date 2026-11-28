@@ -2,6 +2,10 @@ package com.winlator.cmod.xserver;
 
 import android.util.SparseArray;
 
+import android.util.Log;
+import com.winlator.cmod.xserver.errors.BadValue;
+import com.winlator.cmod.xserver.errors.BadAlloc;
+
 import com.winlator.cmod.xconnector.XInputStream;
 import com.winlator.cmod.xserver.errors.BadIdChoice;
 import com.winlator.cmod.xserver.errors.BadMatch;
@@ -236,28 +240,31 @@ public class WindowManager extends XResourceManager {
         triggerOnChangeWindowZOrder(stackMode, window, sibling);
     }
 
-    public void configureWindow(Window window, Bitmask valueMask, XInputStream inputStream) {
+    public void configureWindow(Window window, Bitmask valueMask, XInputStream inputStream) throws XRequestError {
         short x = window.getX();
         short y = window.getY();
-        short width = window.getWidth();
-        short height = window.getHeight();
+        int rawWidth = window.getWidth();
+int rawHeight = window.getHeight();
         short borderWidth = window.getBorderWidth();
         Window sibling = null;
         Window.StackMode stackMode = null;
 
         for (int index : valueMask) {
-            switch (index) {
-                case Window.FLAG_X:
-                    x = (short)inputStream.readInt();
-                    break;
+            case Window.FLAG_WIDTH:
+    rawWidth = inputStream.readInt() & 0xFFFF;
+    break;
+case Window.FLAG_HEIGHT:
+    rawHeight = inputStream.readInt() & 0xFFFF;
+    break;
                 case Window.FLAG_Y:
                     y = (short)inputStream.readInt();
                     break;
                 case Window.FLAG_WIDTH:
-                    width = (short)inputStream.readInt();
-                    break;
-                case Window.FLAG_HEIGHT:
-                    height = (short)inputStream.readInt();
+    rawWidth = inputStream.readInt() & 0xFFFF;
+    break;
+case Window.FLAG_HEIGHT:
+    rawHeight = inputStream.readInt() & 0xFFFF;
+    break;
                     break;
                 case Window.FLAG_BORDER_WIDTH:
                     borderWidth = (short)inputStream.readInt();
@@ -270,6 +277,39 @@ public class WindowManager extends XResourceManager {
                     break;
             }
         }
+
+
+        if (rawWidth <= 0 || rawHeight <= 0) {
+            Log.e("AdobeFix",
+                    "Invalid ConfigureWindow dimensions: id="
+                    + window.id
+                    + ", width=" + rawWidth
+                    + ", height=" + rawHeight);
+
+            throw new BadValue(0);
+        }
+
+        long requiredBytes =
+                (long) rawWidth * rawHeight * 4L;
+
+        if (rawWidth > Short.MAX_VALUE ||
+                rawHeight > Short.MAX_VALUE ||
+                (window.isInputOutput() &&
+                requiredBytes > Integer.MAX_VALUE)) {
+
+            Log.e("AdobeFix",
+                    "Unsupported ConfigureWindow allocation: id="
+                    + window.id
+                    + ", width=" + rawWidth
+                    + ", height=" + rawHeight
+                    + ", bytes=" + requiredBytes);
+
+            throw new BadAlloc();
+        }
+
+        short width = (short) rawWidth;
+        short height = (short) rawHeight;
+
 
         Window parent = window.getParent();
         boolean overrideRedirect = window.attributes.isOverrideRedirect();
