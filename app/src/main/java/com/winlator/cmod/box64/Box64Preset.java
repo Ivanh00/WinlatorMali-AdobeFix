@@ -1,3 +1,4 @@
+
 package com.winlator.cmod.box64;
 
 import androidx.annotation.NonNull;
@@ -10,7 +11,9 @@ public class Box64Preset {
     public static final String UNITY = "UNITY";
     public static final String UNITY_MONO_BLEEDING_EDGE = "UNITY_MONO_BLEEDING_EDGE";
     public static final String DENUVO = "DENUVO";
+    public static final String ADOBE = "ADOBE";
     public static final String CUSTOM = "CUSTOM";
+
     public final String id;
     public final String name;
 
