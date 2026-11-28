@@ -8,10 +8,11 @@ on:
         required: true
         default: 'standard'
         type: choice
-        options:
+                options:
           - standard
           - antutu
           - ludashi
+          - adobefix
           - all
       build_type:
         description: 'Build type (debug or release)'
