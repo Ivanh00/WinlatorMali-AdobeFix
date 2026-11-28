@@ -1,3 +1,4 @@
+
 name: Build Winlator Mali APK
 
 on:
@@ -8,7 +9,7 @@ on:
         required: true
         default: 'standard'
         type: choice
-                options:
+        options:
           - standard
           - antutu
           - ludashi
@@ -63,10 +64,9 @@ jobs:
         run: |
           FLAVOR="${{ github.event.inputs.flavor }}"
           BUILD_TYPE="${{ github.event.inputs.build_type }}"
-          
-          # Capitalize build type for gradle task name (debug -> Debug, release -> Release)
+
           CAP_TYPE="$(echo ${BUILD_TYPE:0:1} | tr '[:lower:]' '[:upper:]')${BUILD_TYPE:1}"
-          
+
           if [ "$FLAVOR" = "all" ]; then
             echo "Building all flavors for $BUILD_TYPE..."
             ./gradlew assemble${CAP_TYPE} --no-daemon --stacktrace
