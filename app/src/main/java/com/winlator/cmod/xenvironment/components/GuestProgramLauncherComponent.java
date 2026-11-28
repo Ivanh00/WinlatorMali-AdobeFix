@@ -535,6 +535,16 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         String wineLauncher = wineInfo.isArm64EC() ? winePath + "/wine" : imageFs.getBinDir() + "/box64 wine";
         updatePrefixBeforeSession(execEnvVars, wineLauncher, rootDir, imageFs);
 
+
+// AdobeFix diagnostic logging
+Log.i("AdobeFix", "GPU renderer: " + renderer);
+Log.i("AdobeFix", "Wine ARM64EC: " + wineInfo.isArm64EC());
+Log.i("AdobeFix", "Emulator: " + emulator);
+Log.i("AdobeFix", "BOX64_MMAP32: " + execEnvVars.get("BOX64_MMAP32"));
+Log.i("AdobeFix", "BOX64_DYNAREC: " + execEnvVars.get("BOX64_DYNAREC"));
+Log.i("AdobeFix", "BOX64_X11GLX: " + execEnvVars.get("BOX64_X11GLX"));
+Log.i("AdobeFix", "WINE_X11FORCEGLX: " + execEnvVars.get("WINE_X11FORCEGLX"));
+Log.i("AdobeFix", "WINEDLLOVERRIDES: " + execEnvVars.get("WINEDLLOVERRIDES"));
         Log.d("GuestLauncher", "Executing command: " + command);
         return ProcessHelper.exec(command, execEnvVars.toStringArray(), rootDir, (status) -> {
             synchronized (lock) {
