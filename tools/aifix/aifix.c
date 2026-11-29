@@ -174,7 +174,7 @@ static int WINAPI hook_GdipCreateBitmapFromScan0(int width, int height, int stri
     {
         char name[MAX_PATH];
         remember_buffer(scan0, width, height, stride);
-        if (InterlockedIncrement(&diag_scan0) <= 300)
+        if (width >= 100 && InterlockedIncrement(&diag_scan0) <= 300)
             log_line("GdipCreateBitmapFromScan0 %dx%d stride %d fmt %#x scan0 %p from %s", width, height, stride,
                      format, scan0, caller_name(__builtin_return_address(0), name, sizeof(name)));
     }
@@ -238,44 +238,12 @@ static LONG WINAPI hook_SetBitmapBits(HBITMAP bitmap, DWORD count, const void *b
     return real_SetBitmapBits(bitmap, count, bits);
 }
 
-typedef FARPROC (WINAPI *GetProcAddress_fn)(HMODULE, LPCSTR);
-static GetProcAddress_fn real_GetProcAddress;
 static HMODULE self_module;
-
-/* Adobe may look these functions up at run time; hand out the hooks in that case too. */
-static FARPROC WINAPI hook_GetProcAddress(HMODULE module, LPCSTR name)
-{
-    FARPROC result = real_GetProcAddress(module, name);
-    if (result && !IS_INTRESOURCE(name))
-    {
-        if (!strcmp(name, "GdipCreateBitmapFromScan0"))
-        {
-            if (!real_GdipCreateBitmapFromScan0) real_GdipCreateBitmapFromScan0 = (GdipCreateBitmapFromScan0_fn)result;
-            log_line("GetProcAddress(%s) -> hook", name);
-            return (FARPROC)hook_GdipCreateBitmapFromScan0;
-        }
-        if (!strcmp(name, "CreateBitmap") && (void *)result == (void *)real_CreateBitmap)
-        {
-            log_line("GetProcAddress(%s) -> hook", name);
-            return (FARPROC)hook_CreateBitmap;
-        }
-        if (!strcmp(name, "SetBitmapBits") && (void *)result == (void *)real_SetBitmapBits)
-        {
-            log_line("GetProcAddress(%s) -> hook", name);
-            return (FARPROC)hook_SetBitmapBits;
-        }
-    }
-    return result;
-}
 
 /* ---- import table patching of Adobe modules ---- */
 
-static FARPROC WINAPI hook_GetProcAddress(HMODULE module, LPCSTR name);
-
 static void *replacement_for(const char *dll, const char *name)
 {
-    if ((!_stricmp(dll, "kernel32.dll") || !_stricmp(dll, "kernel32")) && !strcmp(name, "GetProcAddress"))
-        return (void *)hook_GetProcAddress;
     if (!_stricmp(dll, "gdi32.dll") || !_stricmp(dll, "gdi32"))
     {
         if (!strcmp(name, "CreateBitmap")) return (void *)hook_CreateBitmap;
@@ -302,7 +270,7 @@ static int patch_thunks(BYTE *base, const char *dll, IMAGE_THUNK_DATA *names, IM
         if (!(replacement = replacement_for(dll, (const char *)import->Name))) continue;
         if (slots->u1.Function == (ULONG_PTR)replacement) continue;
 
-        if (VirtualProtect(&slots->u1.Function, sizeof(slots->u1.Function), PAGE_READWRITE, &old))
+        if (VirtualProtect(&slots->u1.Function, sizeof(slots->u1.Function), PAGE_EXECUTE_READWRITE, &old))
         {
             slots->u1.Function = (ULONG_PTR)replacement;
             VirtualProtect(&slots->u1.Function, sizeof(slots->u1.Function), old, &old);
@@ -431,8 +399,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 
     real_CreateBitmap = (CreateBitmap_fn)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "CreateBitmap");
     real_SetBitmapBits = (SetBitmapBits_fn)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "SetBitmapBits");
-    real_GetProcAddress = (GetProcAddress_fn)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetProcAddress");
-    if (!real_CreateBitmap || !real_SetBitmapBits || !real_GetProcAddress)
+    if (!real_CreateBitmap || !real_SetBitmapBits)
     {
         log_line("gdi32 functions not found, aifix disabled");
         return TRUE;
