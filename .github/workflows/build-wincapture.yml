@@ -1,0 +1,38 @@
+name: Build wincapture.exe (window capture tool)
+
+on:
+  push:
+    branches: [illustrator-fix]
+    paths: ['tools/wincapture/**', '.github/workflows/build-wincapture.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+
+      - name: Build
+        run: |
+          mkdir -p out
+          x86_64-w64-mingw32-gcc -O2 -Wall -municode -mwindows -static \
+            -o out/wincapture.exe tools/wincapture/wincapture.c -lgdi32 -luser32
+          x86_64-w64-mingw32-strip out/wincapture.exe
+          cp tools/wincapture/wincapture.c out/
+          ls -la out
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: wincapture
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
