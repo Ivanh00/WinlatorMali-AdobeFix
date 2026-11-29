@@ -238,10 +238,14 @@ static LONG WINAPI hook_SetBitmapBits(HBITMAP bitmap, DWORD count, const void *b
     return real_SetBitmapBits(bitmap, count, bits);
 }
 
+typedef FARPROC (WINAPI *GetProcAddress_fn)(HMODULE, LPCSTR);
+static GetProcAddress_fn real_GetProcAddress;
+static HMODULE self_module;
+
 /* Adobe may look these functions up at run time; hand out the hooks in that case too. */
 static FARPROC WINAPI hook_GetProcAddress(HMODULE module, LPCSTR name)
 {
-    FARPROC result = GetProcAddress(module, name);
+    FARPROC result = real_GetProcAddress(module, name);
     if (result && !IS_INTRESOURCE(name))
     {
         if (!strcmp(name, "GdipCreateBitmapFromScan0"))
@@ -353,6 +357,7 @@ static BOOL is_adobe_module(HMODULE module)
 {
     WCHAR path[MAX_PATH];
     WCHAR *p;
+    if (module == self_module) return FALSE; /* never patch ourselves */
     if (module == GetModuleHandleW(NULL)) return TRUE;
     if (!GetModuleFileNameW(module, path, MAX_PATH)) return FALSE;
     for (p = path; *p; p++) *p = towlower(*p);
@@ -416,6 +421,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(instance);
     if (!is_illustrator()) return TRUE;
+    self_module = instance;
 
     InitializeCriticalSection(&log_lock);
     InitializeCriticalSection(&buffer_lock);
@@ -425,7 +431,8 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 
     real_CreateBitmap = (CreateBitmap_fn)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "CreateBitmap");
     real_SetBitmapBits = (SetBitmapBits_fn)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "SetBitmapBits");
-    if (!real_CreateBitmap || !real_SetBitmapBits)
+    real_GetProcAddress = (GetProcAddress_fn)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetProcAddress");
+    if (!real_CreateBitmap || !real_SetBitmapBits || !real_GetProcAddress)
     {
         log_line("gdi32 functions not found, aifix disabled");
         return TRUE;
