@@ -8,10 +8,17 @@
  * If *_surface.bmp is already skewed, the image is broken inside Wine/the application; if it is correct
  * while the screen shows it skewed, the problem is in Winlator.
  *
- * Output goes to D:\wincapture_<time> (Winlator maps D: to Android storage), or C:\ when D: is missing.
+ * Usage: start wincapture.exe first, press OK, then start Illustrator. It captures all windows by itself
+ * after 45, 90, 150 and 240 seconds, and 5 seconds after a "What's New" window appears; no switching needed.
+ * Output goes to D:\wincapture_<time>\round_*\ (Winlator maps D: to Android storage), or C:\ when D: is
+ * missing. done.txt is written when it has finished.
  */
+#ifndef UNICODE
 #define UNICODE
+#endif
+#ifndef _UNICODE
 #define _UNICODE
+#endif
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +26,7 @@
 #include <wctype.h>
 
 static WCHAR outDir[MAX_PATH];
+static WCHAR roundDir[MAX_PATH];
 static FILE *indexFile;
 static int savedCount;
 
@@ -109,9 +117,9 @@ static BOOL CALLBACK enumWindow(HWND hwnd, LPARAM param)
     lstrcpynW(name, title[0] ? title : className, 40);
     sanitize(name);
 
-    swprintf(path, MAX_PATH, L"%ls\\%04d_%p_%dx%d_%ls_surface.bmp", outDir, savedCount, hwnd, width, height, name);
+    swprintf(path, MAX_PATH, L"%ls\\%04d_%p_%dx%d_%ls_surface.bmp", roundDir, savedCount, hwnd, width, height, name);
     okSurface = capture(hwnd, width, height, FALSE, path);
-    swprintf(path, MAX_PATH, L"%ls\\%04d_%p_%dx%d_%ls_print.bmp", outDir, savedCount, hwnd, width, height, name);
+    swprintf(path, MAX_PATH, L"%ls\\%04d_%p_%dx%d_%ls_print.bmp", roundDir, savedCount, hwnd, width, height, name);
     okPrint = capture(hwnd, width, height, TRUE, path);
 
     fwprintf(indexFile, L"%04d\thwnd=%p\tpid=%lu\trect=%ld,%ld %dx%d\twidth%%4=%d width%%16=%d\tsurface=%ls\tprint=%ls\tclass=%ls\ttitle=%ls\n",
@@ -121,34 +129,89 @@ static BOOL CALLBACK enumWindow(HWND hwnd, LPARAM param)
     return TRUE;
 }
 
+static BOOL CALLBACK findWhatsNew(HWND hwnd, LPARAM param)
+{
+    WCHAR title[96] = L"";
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    GetWindowTextW(hwnd, title, ARRAYSIZE(title));
+    if (wcsstr(title, L"What") && wcsstr(title, L"New"))
+    {
+        *(BOOL *)param = TRUE;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void captureRound(int number, const WCHAR *reason, DWORD elapsedMs)
+{
+    WCHAR indexPath[MAX_PATH];
+
+    swprintf(roundDir, MAX_PATH, L"%ls\\round_%d_%ls_%lus", outDir, number, reason, (unsigned long)(elapsedMs / 1000));
+    CreateDirectoryW(roundDir, NULL);
+    swprintf(indexPath, MAX_PATH, L"%ls\\index.txt", roundDir);
+    if (!(indexFile = _wfopen(indexPath, L"w, ccs=UTF-8"))) return;
+    savedCount = 0;
+    EnumWindows(enumWindow, 0);
+    fclose(indexFile);
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, LPWSTR cmdLine, int show)
 {
+    static const DWORD schedule[] = {45000, 90000, 150000, 240000};
     SYSTEMTIME t;
-    WCHAR indexPath[MAX_PATH], message[MAX_PATH + 128];
+    WCHAR path[MAX_PATH];
     const WCHAR *drive = GetDriveTypeW(L"D:\\") > DRIVE_NO_ROOT_DIR ? L"D:" : L"C:";
-    int delay = cmdLine && *cmdLine ? _wtoi(cmdLine) : 10;
-
-    if (delay < 0) delay = 0;
-    swprintf(message, ARRAYSIZE(message),
-             L"Press OK, then switch to the skewed Illustrator window.\nAll visible windows will be saved in %d seconds.", delay);
-    MessageBoxW(NULL, message, L"wincapture", MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
-    Sleep(delay * 1000);
+    DWORD start, elapsed, whatsNewSeenAt = 0;
+    BOOL whatsNewCaptured = FALSE;
+    unsigned int next = 0;
+    int round = 1;
+    FILE *f;
 
     GetLocalTime(&t);
     swprintf(outDir, MAX_PATH, L"%ls\\wincapture_%04d%02d%02d_%02d%02d%02d", drive,
              t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-    CreateDirectoryW(outDir, NULL);
-
-    swprintf(indexPath, MAX_PATH, L"%ls\\index.txt", outDir);
-    if (!(indexFile = _wfopen(indexPath, L"w, ccs=UTF-8")))
+    if (!CreateDirectoryW(outDir, NULL))
     {
         MessageBoxW(NULL, L"Cannot create the output folder.", L"wincapture", MB_OK | MB_ICONERROR | MB_TOPMOST);
         return 1;
     }
-    EnumWindows(enumWindow, 0);
-    fclose(indexFile);
 
-    swprintf(message, ARRAYSIZE(message), L"Saved %d windows to\n%ls", savedCount, outDir);
-    MessageBoxW(NULL, message, L"wincapture", MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+    swprintf(path, MAX_PATH,
+             L"Press OK and start Illustrator now.\n\nAll windows are saved automatically after 45, 90, 150 and 240 seconds "
+             L"and 5 seconds after \"What's New\" appears.\n\nOutput: %ls", outDir);
+    MessageBoxW(NULL, path, L"wincapture", MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+
+    start = GetTickCount();
+    while (next < ARRAYSIZE(schedule))
+    {
+        Sleep(1000);
+        elapsed = GetTickCount() - start;
+
+        if (!whatsNewCaptured)
+        {
+            BOOL found = FALSE;
+            EnumWindows(findWhatsNew, (LPARAM)&found);
+            if (found && !whatsNewSeenAt) whatsNewSeenAt = elapsed;
+            if (whatsNewSeenAt && elapsed - whatsNewSeenAt >= 5000)
+            {
+                captureRound(round++, L"whatsnew", elapsed);
+                whatsNewCaptured = TRUE;
+            }
+        }
+
+        if (elapsed >= schedule[next])
+        {
+            captureRound(round++, L"timer", elapsed);
+            next++;
+        }
+    }
+
+    swprintf(path, MAX_PATH, L"%ls\\done.txt", outDir);
+    if ((f = _wfopen(path, L"w")))
+    {
+        fprintf(f, "wincapture finished: %d rounds, What's New window %s.\n", round - 1,
+                whatsNewCaptured ? "captured" : "not seen");
+        fclose(f);
+    }
     return 0;
 }
