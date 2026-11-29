@@ -19,6 +19,7 @@ import com.winlator.cmod.xserver.errors.XRequestError;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 public abstract class DrawRequests {
     public enum Format {BITMAP, XY_PIXMAP, Z_PIXMAP}
@@ -44,18 +45,26 @@ public abstract class DrawRequests {
         GraphicsContext graphicsContext = client.xServer.graphicsContextManager.getGraphicsContext(gcId);
         if (graphicsContext == null) throw new BadGraphicsContext(gcId);
 
-        if (!(graphicsContext.getFunction() == GraphicsContext.Function.COPY || format == Format.Z_PIXMAP)) {
-            throw new UnsupportedOperationException("GC Function other than COPY is not supported.");
+        if (graphicsContext.getFunction() != GraphicsContext.Function.COPY) {
+            // Only COPY is implemented; drawing with COPY is better than crashing the whole app.
+            Log.w("AdobeFix", "PutImage: GC function " + graphicsContext.getFunction() + " drawn as COPY");
         }
 
         switch (format) {
-            case BITMAP:
-                if (leftPad != 0) throw new UnsupportedOperationException("PutImage.leftPad cannot be != 0.");
-                if (depth == 1) {
-                    drawable.drawImage((short)0, (short)0, dstX, dstY, width, height, (byte)1, data, width, height);
+            case BITMAP: {
+                if (depth != 1) throw new BadMatch();
+                // XYBitmap: set bits use the GC foreground, clear bits the GC background.
+                // Each row holds leftPad unused bits followed by width bits, padded to 32 bits.
+                int foreground = graphicsContext.getForeground();
+                int background = graphicsContext.getBackground();
+                if (drawable.visual != null && drawable.visual.depth == 1) {
+                    foreground = (foreground & 1) != 0 ? Drawable.WHITE : Drawable.BLACK;
+                    background = (background & 1) != 0 ? Drawable.WHITE : Drawable.BLACK;
                 }
-                else throw new BadMatch();
+                short rowWidth = (short)((leftPad & 0xff) + width);
+                drawable.drawImage((short)(leftPad & 0xff), (short)0, dstX, dstY, width, height, (byte)1, data, rowWidth, height, foreground, background);
                 break;
+            }
             case XY_PIXMAP:
                 if (drawable.visual.depth != depth) throw new BadMatch();
                 break;
@@ -149,6 +158,8 @@ public abstract class DrawRequests {
         }
         else {
             data = drawable.getImage(x, y, width, height);
+            // Depth-1 drawables are stored as 32-bit pixels internally but the client expects 1 bit per pixel.
+            if (drawable.visual.depth == 1) data = packBitmap(data, width, height);
         }
 
         int length = data.limit();
@@ -168,6 +179,21 @@ public abstract class DrawRequests {
     }
 
 
+
+    /** Converts 32-bit pixels (non-black = set) to a 1-bit LSB-first image with rows padded to 32 bits. */
+    private static ByteBuffer packBitmap(ByteBuffer pixels, int width, int height) {
+        int rowBytes = Drawable.getBitmapBytePad(width);
+        ByteBuffer out = ByteBuffer.allocateDirect(rowBytes * height).order(ByteOrder.LITTLE_ENDIAN);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                if ((pixels.getInt((y * width + x) * 4) & 0xffffff) != 0) {
+                    int i = y * rowBytes + (x >> 3);
+                    out.put(i, (byte)(out.get(i) | (1 << (x & 7))));
+                }
+            }
+        }
+        return out;
+    }
 
     public static void copyArea(XClient client, XInputStream inputStream, XOutputStream outputStream) throws XRequestError {
         int srcDrawableId = inputStream.readInt();

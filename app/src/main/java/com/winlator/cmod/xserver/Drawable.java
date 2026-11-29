@@ -74,7 +74,7 @@ public class Drawable extends XResource {
 
     public static Drawable fromBitmap(Bitmap bitmap) {
         Drawable drawable = new Drawable(0, bitmap.getWidth(), bitmap.getHeight(), null);
-        fromBitmap(bitmap, drawable.data);
+        fromBitmap(bitmap, drawable.getStride(), drawable.data);
         return drawable;
     }
 
@@ -134,17 +134,42 @@ public class Drawable extends XResource {
         this.onDestroyListener = onDestroyListener;
     }
 
-    public void drawImage(short srcX, short srcY, short dstX, short dstY, short width, short height, byte depth, ByteBuffer data, short totalWidth, short totalHeight) {
-        if (depth == 1) {
-            drawBitmap(width, height, data, this.getStride(), this.data);
-        }
-        else if (depth == 24 || depth == 32) {
-            dstX = (short)Mathf.clamp(dstX, 0, this.width-1);
-            dstY = (short)Mathf.clamp(dstY, 0, this.height-1);
-            if ((dstX + width) > this.width) width = (short)((this.width - dstX));
-            if ((dstY + height) > this.height) height = (short)((this.height - dstY));
+    public static final int WHITE = 0xffffff;
+    public static final int BLACK = 0x000000;
 
-            copyArea(srcX, srcY, dstX, dstY, width, height, totalWidth, this.getStride(), data, this.data);
+    /** X11 scanline pad is 32 bits: bytes per row of a 1-bit image. */
+    public static int getBitmapBytePad(int width) {
+        return ((width + 31) >> 5) << 2;
+    }
+
+    public void drawImage(short srcX, short srcY, short dstX, short dstY, short width, short height, byte depth, ByteBuffer data, short totalWidth, short totalHeight) {
+        drawImage(srcX, srcY, dstX, dstY, width, height, depth, data, totalWidth, totalHeight, WHITE, BLACK);
+    }
+
+    /**
+     * Draws an image into this drawable. For depth 1 the source is 1 bit per pixel with rows padded to 32 bits
+     * (set bits use foreground, clear bits background); for depth 24/32 it is 32 bits per pixel with rows of
+     * totalWidth pixels. The rectangle is clipped against both the source image and this drawable, and the
+     * source offset follows the destination when the destination starts outside the drawable.
+     */
+    public void drawImage(short srcX, short srcY, short dstX, short dstY, short width, short height, byte depth, ByteBuffer data, short totalWidth, short totalHeight, int foreground, int background) {
+        int sx = srcX, sy = srcY, dx = dstX, dy = dstY, w = width, h = height;
+        int srcWidth = totalWidth & 0xffff, srcHeight = totalHeight & 0xffff;
+
+        if (dx < 0) { sx -= dx; w += dx; dx = 0; }
+        if (dy < 0) { sy -= dy; h += dy; dy = 0; }
+        if (sx < 0) { dx -= sx; w += sx; sx = 0; }
+        if (sy < 0) { dy -= sy; h += sy; sy = 0; }
+        w = Math.min(w, Math.min(this.width - dx, srcWidth - sx));
+        h = Math.min(h, Math.min(this.height - dy, srcHeight - sy));
+
+        if (w > 0 && h > 0) {
+            if (depth == 1) {
+                drawBitmap((short)sx, (short)sy, (short)dx, (short)dy, (short)w, (short)h, getBitmapBytePad(srcWidth), data, this.getStride(), this.data, foreground, background);
+            }
+            else if (depth == 24 || depth == 32) {
+                copyArea((short)sx, (short)sy, (short)dx, (short)dy, (short)w, (short)h, (short)srcWidth, this.getStride(), data, this.data);
+            }
         }
 
         data.rewind();
@@ -153,15 +178,20 @@ public class Drawable extends XResource {
         notifyCpuWrite();
     }
 
+    /** Returns the rectangle as 32-bit pixels in rows of exactly width pixels; parts outside the drawable stay zero. */
     public ByteBuffer getImage(short x, short y, short width, short height) {
-        ByteBuffer dstData = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.LITTLE_ENDIAN);
+        int outWidth = Math.max(width, 0), outHeight = Math.max(height, 0);
+        ByteBuffer dstData = ByteBuffer.allocateDirect(outWidth * outHeight * 4).order(ByteOrder.LITTLE_ENDIAN);
 
-        x = (short)Mathf.clamp(x, 0, this.width-1);
-        y = (short)Mathf.clamp(y, 0, this.height-1);
-        if ((x + width) > this.width) width = (short)(this.width - x);
-        if ((y + height) > this.height) height = (short)(this.height - y);
+        int sx = x, sy = y, dx = 0, dy = 0, w = outWidth, h = outHeight;
+        if (sx < 0) { dx -= sx; w += sx; sx = 0; }
+        if (sy < 0) { dy -= sy; h += sy; sy = 0; }
+        w = Math.min(w, this.width - sx);
+        h = Math.min(h, this.height - sy);
 
-        copyArea(x, y, (short)0, (short)0, width, height, this.getStride(), width, this.data, dstData);
+        if (w > 0 && h > 0) {
+            copyArea((short)sx, (short)sy, (short)dx, (short)dy, (short)w, (short)h, this.getStride(), (short)outWidth, this.data, dstData);
+        }
 
         dstData.rewind();
         this.data.rewind();
@@ -173,15 +203,20 @@ public class Drawable extends XResource {
     }
 
     public void copyArea(short srcX, short srcY, short dstX, short dstY, short width, short height, Drawable drawable, GraphicsContext.Function gcFunction) {
-        dstX = (short)Mathf.clamp(dstX, 0, this.width-1);
-        dstY = (short)Mathf.clamp(dstY, 0, this.height-1);
-        if ((dstX + width) > this.width) width = (short)(this.width - dstX);
-        if ((dstY + height) > this.height) height = (short)(this.height - dstY);
+        int sx = srcX, sy = srcY, dx = dstX, dy = dstY, w = width, h = height;
+        if (dx < 0) { sx -= dx; w += dx; dx = 0; }
+        if (dy < 0) { sy -= dy; h += dy; dy = 0; }
+        if (sx < 0) { dx -= sx; w += sx; sx = 0; }
+        if (sy < 0) { dy -= sy; h += sy; sy = 0; }
+        w = Math.min(w, Math.min(this.width - dx, drawable.width - sx));
+        h = Math.min(h, Math.min(this.height - dy, drawable.height - sy));
 
-        if (gcFunction == GraphicsContext.Function.COPY) {
-            copyArea(srcX, srcY, dstX, dstY, width, height, drawable.getStride(), this.getStride(), drawable.data, this.data);
+        if (w > 0 && h > 0) {
+            if (gcFunction == GraphicsContext.Function.COPY) {
+                copyArea((short)sx, (short)sy, (short)dx, (short)dy, (short)w, (short)h, drawable.getStride(), this.getStride(), drawable.data, this.data);
+            }
+            else copyAreaOp((short)sx, (short)sy, (short)dx, (short)dy, (short)w, (short)h, drawable.getStride(), this.getStride(), drawable.data, this.data, gcFunction.ordinal());
         }
-        else copyAreaOp(srcX, srcY, dstX, dstY, width, height, drawable.getStride(), this.getStride(), drawable.data, this.data, gcFunction.ordinal());
 
         drawable.data.rewind();
         this.data.rewind();
@@ -194,10 +229,11 @@ public class Drawable extends XResource {
     }
 
     public void fillRect(int x, int y, int width, int height, int color) {
-        x = (short)Mathf.clamp(x, 0, this.width-1);
-        y = (short)Mathf.clamp(y, 0, this.height-1);
-        if ((x + width) > this.width) width = (short)((this.width - x));
-        if ((y + height) > this.height) height = (short)((this.height - y));
+        if (x < 0) { width += x; x = 0; }
+        if (y < 0) { height += y; y = 0; }
+        width = Math.min(width, this.width - x);
+        height = Math.min(height, this.height - y);
+        if (width <= 0 || height <= 0) return;
 
         fillRect((short)x, (short)y, (short)width, (short)height, color, this.getStride(), this.data);
         this.data.rewind();
@@ -231,7 +267,7 @@ public class Drawable extends XResource {
         notifyCpuWrite();
     }
 
-    private static native void drawBitmap(short width, short height, ByteBuffer srcData, short dstStride, ByteBuffer dstData);
+    private static native void drawBitmap(short srcX, short srcY, short dstX, short dstY, short width, short height, int srcStrideBytes, ByteBuffer srcData, short dstStride, ByteBuffer dstData, int foreground, int background);
 
     private static native void drawAlphaMaskedBitmap(byte foreRed, byte foreGreen, byte foreBlue, byte backRed, byte backGreen, byte backBlue, ByteBuffer srcData, short srcStride, ByteBuffer maskData, short maskStride, short width, short height, short dstStride, ByteBuffer dstData);
 
@@ -243,7 +279,7 @@ public class Drawable extends XResource {
 
     private static native void drawLine(short x0, short y0, short x1, short y1, int color, short lineWidth, short stride, ByteBuffer data);
 
-    private static native void fromBitmap(Bitmap bitmap, ByteBuffer data);
+    private static native void fromBitmap(Bitmap bitmap, short dstStride, ByteBuffer data);
 
     private native long allocate(int width, int height, int format);
 

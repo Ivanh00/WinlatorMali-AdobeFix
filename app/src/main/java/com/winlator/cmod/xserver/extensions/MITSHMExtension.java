@@ -1,5 +1,9 @@
 package com.winlator.cmod.xserver.extensions;
 
+import com.winlator.cmod.xserver.errors.BadValue;
+
+import android.util.Log;
+
 import static com.winlator.cmod.xserver.XClientRequestHandler.RESPONSE_CODE_SUCCESS;
 
 import com.winlator.cmod.xconnector.XInputStream;
@@ -86,9 +90,10 @@ public class MITSHMExtension implements Extension {
         short dstX = inputStream.readShort();
         short dstY = inputStream.readShort();
         byte depth = inputStream.readByte();
-        inputStream.skip(3);
+        byte format = inputStream.readByte();
+        inputStream.skip(2);
         int shmseg = inputStream.readInt();
-        inputStream.skip(4);
+        int offset = inputStream.readInt();
 
         Drawable drawable = client.xServer.drawableManager.getDrawable(drawableId);
         if (drawable == null) throw new BadDrawable(drawableId);
@@ -99,11 +104,27 @@ public class MITSHMExtension implements Extension {
         ByteBuffer data = client.xServer.getSHMSegmentManager().getData(shmseg);
         if (data == null) throw new BadSHMSegment(shmseg);
 
-        if (graphicsContext.getFunction() != GraphicsContext.Function.COPY) {
-            throw new UnsupportedOperationException("GC Function other than COPY is not supported.");
+        // The image starts at byte "offset" inside the shared memory segment.
+        if (offset != 0) {
+            if (offset < 0 || offset >= data.capacity()) throw new BadValue(offset);
+            ByteBuffer view = data.duplicate();
+            view.position(offset);
+            data = view.slice();
         }
 
-        drawable.drawImage(srcX, srcY, dstX, dstY, srcWidth, srcHeight, depth, data, totalWidth, totalHeight);
+        if (graphicsContext.getFunction() != GraphicsContext.Function.COPY) {
+            // Only COPY is implemented; drawing with COPY is better than crashing the whole app.
+            Log.w("AdobeFix", "ShmPutImage: GC function " + graphicsContext.getFunction() + " drawn as COPY");
+        }
+
+        int foreground = Drawable.WHITE, background = Drawable.BLACK;
+        if (format == 0 && depth == 1 && drawable.visual != null && drawable.visual.depth != 1) {
+            // XYBitmap onto a color drawable: set bits use the GC foreground, clear bits the GC background.
+            foreground = graphicsContext.getForeground();
+            background = graphicsContext.getBackground();
+        }
+
+        drawable.drawImage(srcX, srcY, dstX, dstY, srcWidth, srcHeight, depth, data, totalWidth, totalHeight, foreground, background);
     }
 
     @Override
