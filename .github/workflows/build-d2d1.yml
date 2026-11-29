@@ -1,0 +1,91 @@
+name: Build patched Wine d2d1.dll (Illustrator fix)
+
+# Wine's Direct2D asks IWICBitmapSource::CopyPixels for rows padded to 16 bytes.
+# Adobe Illustrator's bitmap sources write rows of exactly width * 4 bytes (what Windows'
+# d2d1 requests), so every image whose width is not a multiple of 4 pixels is drawn skewed
+# (WineHQ bug 49100). This builds Wine's d2d1.dll with tightly packed rows, to be used as a
+# native DLL next to Illustrator.exe.
+
+on:
+  push:
+    branches: [illustrator-fix]
+    paths: ['.github/workflows/build-d2d1.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        wine: [wine-11.0, wine-9.7]
+    steps:
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc make flex bison gcc-mingw-w64-x86-64
+
+      - name: Get Wine source (${{ matrix.wine }})
+        run: git clone --depth 1 --branch ${{ matrix.wine }} https://github.com/wine-mirror/wine.git wine
+
+      - name: Patch d2d1 (tight row pitch for WIC bitmaps)
+        working-directory: wine
+        run: |
+          sed -i 's/pitch = ((bpp \* size.width) + 15) & ~15;/pitch = bpp * size.width;/' dlls/d2d1/bitmap.c
+          grep -n "pitch = bpp \* size.width;" dlls/d2d1/bitmap.c
+
+      - name: Configure
+        working-directory: wine
+        run: |
+          ./configure --enable-win64 --disable-tests \
+            --without-x --without-freetype --without-wayland --without-gstreamer --without-vulkan \
+            --without-opengl --without-osmesa --without-pulse --without-alsa --without-oss --without-cups \
+            --without-dbus --without-gnutls --without-sane --without-usb --without-v4l2 --without-pcap \
+            --without-krb5 --without-netapi --without-sdl --without-udev --without-unwind --without-gphoto \
+            --without-fontconfig --without-capi --without-inotify --without-ffmpeg
+
+      - name: Build d2d1.dll
+        working-directory: wine
+        run: |
+          make -j"$(nproc)" __tooldeps__
+          make -j"$(nproc)" dlls/d2d1/x86_64-windows/d2d1.dll
+
+      - name: Mark as a native DLL and package
+        run: |
+          mkdir -p out
+          cp wine/dlls/d2d1/x86_64-windows/d2d1.dll out/d2d1.dll
+          # Wine treats DLLs carrying the "Wine builtin DLL" signature as builtin; clear it so the
+          # file loads as a native DLL from the application folder.
+          python3 - <<'EOF'
+          p = 'out/d2d1.dll'
+          data = bytearray(open(p, 'rb').read())
+          for marker in (b'Wine builtin DLL', b'Wine placeholder DLL'):
+              i = data.find(marker, 0, 0x100)
+              if i >= 0:
+                  data[i:i + len(marker)] = bytes(len(marker))
+                  print('cleared', marker.decode(), 'at', hex(i))
+          open(p, 'wb').write(data)
+          EOF
+          sha256sum out/d2d1.dll
+          cat > out/README.txt <<'EOF'
+          Patched Wine d2d1.dll (x86_64) built from ${{ matrix.wine }}.
+          Change: CreateBitmapFromWicBitmap uses row pitch = width * 4 instead of rounding up to 16 bytes.
+
+          Install (Illustrator container only):
+          1. Copy d2d1.dll next to Illustrator.exe:
+             C:\Program Files\Adobe\Adobe Illustrator CC 2015\Support Files\Contents\Windows\
+          2. winecfg -> Libraries -> add "d2d1" -> Edit -> "Native (Windows)" (or "Native then Builtin").
+          3. Start Illustrator.
+          Undo: delete the d2d1 entry in winecfg and remove the file.
+          EOF
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: d2d1-patched-${{ matrix.wine }}-x86_64
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
