@@ -137,6 +137,20 @@ static BYTE *repack(const void *bits, int width, int height, int stride)
     return tight;
 }
 
+static const char *caller_name(void *address, char *buffer, DWORD size)
+{
+    HMODULE module = NULL;
+    char *slash;
+    buffer[0] = 0;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCSTR)address, &module) || !GetModuleFileNameA(module, buffer, size))
+        return "?";
+    slash = strrchr(buffer, '\\');
+    return slash ? slash + 1 : buffer;
+}
+
+static LONG diag_scan0, diag_create, diag_setbits;
+
 /* ---- hooks ---- */
 
 typedef HBITMAP (WINAPI *CreateBitmap_fn)(int, int, UINT, UINT, const void *);
@@ -157,7 +171,13 @@ static int WINAPI hook_GdipCreateBitmapFromScan0(int width, int height, int stri
 
     /* PIXELFORMATBPP(format) == 32: remember buffers with padded rows */
     if (scan0 && width > 0 && height > 0 && ((format >> 8) & 0xff) == 32 && stride > width * 4)
+    {
+        char name[MAX_PATH];
         remember_buffer(scan0, width, height, stride);
+        if (InterlockedIncrement(&diag_scan0) <= 300)
+            log_line("GdipCreateBitmapFromScan0 %dx%d stride %d fmt %#x scan0 %p from %s", width, height, stride,
+                     format, scan0, caller_name(__builtin_return_address(0), name, sizeof(name)));
+    }
 
     return real_GdipCreateBitmapFromScan0(width, height, stride, format, scan0, bitmap);
 }
@@ -167,6 +187,12 @@ static HBITMAP WINAPI hook_CreateBitmap(int width, int height, UINT planes, UINT
     if (bits && bpp == 32 && planes == 1 && width > 0 && height > 0)
     {
         int stride = declared_stride(bits, width, height);
+        if ((width & 3) && InterlockedIncrement(&diag_create) <= 300)
+        {
+            char name[MAX_PATH];
+            log_line("CreateBitmap %dx%d bits %p from %s: declared stride %d", width, height, bits,
+                     caller_name(__builtin_return_address(0), name, sizeof(name)), stride);
+        }
         if (stride)
         {
             BYTE *tight = repack(bits, width, height, stride);
@@ -189,6 +215,12 @@ static LONG WINAPI hook_SetBitmapBits(HBITMAP bitmap, DWORD count, const void *b
     if (bits && GetObjectW(bitmap, sizeof(info), &info) == sizeof(info) && info.bmBitsPixel == 32 && info.bmPlanes == 1)
     {
         int stride = declared_stride(bits, info.bmWidth, info.bmHeight);
+        if ((info.bmWidth & 3) && InterlockedIncrement(&diag_setbits) <= 300)
+        {
+            char name[MAX_PATH];
+            log_line("SetBitmapBits %ldx%ld count %lu bits %p from %s: declared stride %d", info.bmWidth,
+                     info.bmHeight, count, bits, caller_name(__builtin_return_address(0), name, sizeof(name)), stride);
+        }
         if (stride)
         {
             BYTE *tight = repack(bits, info.bmWidth, info.bmHeight, stride);
@@ -206,10 +238,40 @@ static LONG WINAPI hook_SetBitmapBits(HBITMAP bitmap, DWORD count, const void *b
     return real_SetBitmapBits(bitmap, count, bits);
 }
 
+/* Adobe may look these functions up at run time; hand out the hooks in that case too. */
+static FARPROC WINAPI hook_GetProcAddress(HMODULE module, LPCSTR name)
+{
+    FARPROC result = GetProcAddress(module, name);
+    if (result && !IS_INTRESOURCE(name))
+    {
+        if (!strcmp(name, "GdipCreateBitmapFromScan0"))
+        {
+            if (!real_GdipCreateBitmapFromScan0) real_GdipCreateBitmapFromScan0 = (GdipCreateBitmapFromScan0_fn)result;
+            log_line("GetProcAddress(%s) -> hook", name);
+            return (FARPROC)hook_GdipCreateBitmapFromScan0;
+        }
+        if (!strcmp(name, "CreateBitmap") && (void *)result == (void *)real_CreateBitmap)
+        {
+            log_line("GetProcAddress(%s) -> hook", name);
+            return (FARPROC)hook_CreateBitmap;
+        }
+        if (!strcmp(name, "SetBitmapBits") && (void *)result == (void *)real_SetBitmapBits)
+        {
+            log_line("GetProcAddress(%s) -> hook", name);
+            return (FARPROC)hook_SetBitmapBits;
+        }
+    }
+    return result;
+}
+
 /* ---- import table patching of Adobe modules ---- */
+
+static FARPROC WINAPI hook_GetProcAddress(HMODULE module, LPCSTR name);
 
 static void *replacement_for(const char *dll, const char *name)
 {
+    if ((!_stricmp(dll, "kernel32.dll") || !_stricmp(dll, "kernel32")) && !strcmp(name, "GetProcAddress"))
+        return (void *)hook_GetProcAddress;
     if (!_stricmp(dll, "gdi32.dll") || !_stricmp(dll, "gdi32"))
     {
         if (!strcmp(name, "CreateBitmap")) return (void *)hook_CreateBitmap;
@@ -240,6 +302,7 @@ static int patch_thunks(BYTE *base, const char *dll, IMAGE_THUNK_DATA *names, IM
         {
             slots->u1.Function = (ULONG_PTR)replacement;
             VirtualProtect(&slots->u1.Function, sizeof(slots->u1.Function), old, &old);
+            log_line("  %s!%s", dll, (const char *)import->Name);
             patched++;
         }
     }
