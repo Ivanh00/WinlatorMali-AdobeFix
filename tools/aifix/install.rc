@@ -1,0 +1,2 @@
+/* msimg32.dll is built first and placed next to this file by the build (see .github/workflows/build-aifix.yml). */
+AIFIX_DLL RCDATA "msimg32.dll"

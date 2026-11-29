@@ -1,4 +1,4 @@
-name: Build aifix (Illustrator skewed UI workaround)
+name: Build aifix (Illustrator display fix)
 
 on:
   push:
@@ -20,26 +20,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
 
-      - name: Build msimg32.dll (aifix)
+      - name: Build msimg32.dll
         run: |
-          mkdir -p out
-          x86_64-w64-mingw32-gcc -O2 -Wall -shared -o out/msimg32.dll \
+          mkdir -p build out
+          x86_64-w64-mingw32-gcc -O2 -Wall -shared -o build/msimg32.dll \
             tools/aifix/aifix.c tools/aifix/msimg32.def -lgdi32 -lpsapi -static-libgcc
-          x86_64-w64-mingw32-strip out/msimg32.dll
-          echo "== exports"; x86_64-w64-mingw32-objdump -p out/msimg32.dll | sed -n '/Export Address Table/,/^$/p;/\[Ordinal\/Name Pointer\] Table/,/^$/p'
-          echo "== imports"; x86_64-w64-mingw32-objdump -p out/msimg32.dll | grep "DLL Name"
-          cp tools/aifix/aifix.c tools/aifix/msimg32.def out/
-          cat > out/README.txt <<'EOF'
-          aifix - workaround for skewed panels/icons in Adobe Illustrator CC 2015 under Wine.
+          x86_64-w64-mingw32-strip build/msimg32.dll
+          x86_64-w64-mingw32-objdump -p build/msimg32.dll | grep -E "DLL Name|\] (AlphaBlend|GradientFill|TransparentBlt|vSetDdrawflag|DllInitialize)"
 
-          Install (Illustrator container):
-          1. Copy msimg32.dll next to Illustrator.exe:
-             C:\Program Files\Adobe\Adobe Illustrator CC 2015\Support Files\Contents\Windows\
-          2. winecfg -> Libraries -> add "msimg32" -> Edit -> "Native then Builtin".
-          3. Start Illustrator. D:\aifix.log shows what was fixed.
-          Undo: remove the msimg32 entry in winecfg and delete the file.
-          Other programs are not affected: the fix only activates inside Illustrator.exe.
-          EOF
+      - name: Build aifix-install.exe (msimg32.dll embedded)
+        run: |
+          cp tools/aifix/install.rc build/
+          (cd build && x86_64-w64-mingw32-windres install.rc -O coff -o install_res.o)
+          x86_64-w64-mingw32-gcc -O2 -Wall -municode -mwindows -static -o build/aifix-install.exe \
+            tools/aifix/install.c build/install_res.o -ladvapi32
+          x86_64-w64-mingw32-strip build/aifix-install.exe
+          cp build/aifix-install.exe build/msimg32.dll tools/aifix/README.md out/
+          ls -la out
 
       - name: Upload
         uses: actions/upload-artifact@v4
@@ -47,4 +44,4 @@ jobs:
           name: aifix
           path: out/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90

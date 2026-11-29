@@ -1,19 +1,18 @@
 /*
- * aifix: workaround for skewed UI images in Adobe Illustrator CC 2015 under Wine (WineHQ bug 49100).
+ * aifix: fixes skewed panels and images of Adobe Illustrator CC 2015 under Wine (WineHQ bug 49100).
  *
- * Illustrator draws its panels into its own buffers whose rows are padded to 16 bytes. It tells GDI+ the real
- * row length (GdipCreateBitmapFromScan0(width, height, stride, ...)) and in BITMAP.bmWidthBytes, but Wine's
- * CreateBitmapIndirect()/CreateBitmap()/SetBitmapBits() read rows of exactly width * 4 bytes for 32 bpp. For every
- * width that is not a multiple of 4 pixels each row drifts by 1-3 pixels: the tools panel, the control bar and
- * the "What's New" dialog come out skewed.
+ * Illustrator draws its tools panel, control bar, dialogs and icons into its own buffers whose rows are padded to
+ * 16 bytes, and states that row length (BITMAP.bmWidthBytes, GdipCreateBitmapFromScan0's stride). Wine's
+ * CreateBitmapIndirect() ignores bmWidthBytes, and CreateBitmap()/SetBitmapBits() read rows of exactly
+ * width * 4 bytes for 32 bpp, so every image whose width is not a multiple of 4 pixels is drawn skewed.
  *
- * This DLL is a drop-in msimg32.dll placed next to Illustrator.exe (with a native override for msimg32). Inside
- * Illustrator.exe it redirects those three imports of Adobe modules: it remembers the stride Illustrator declared
- * for each buffer and, when exactly that buffer is passed to CreateBitmap/SetBitmapBits, repacks it to tightly
- * packed rows first. Buffers whose stride was never declared are passed through unchanged. In any other process
- * it only provides the normal msimg32 functions.
+ * This DLL is a drop-in msimg32.dll placed next to Illustrator.exe, loaded through a native override. Inside
+ * Illustrator.exe it redirects those imports of Adobe modules and repacks a buffer to tightly packed rows when its
+ * caller stated a longer row length. Everything else is passed through unchanged; in any other process it only
+ * provides the normal msimg32 functions (which Wine forwards to gdi32 as well).
  *
- * Log: D:\aifix.log (or C:\users\Public\aifix.log when there is no D: drive).
+ * Optional log: set AIFIX_LOG=1 in the container's environment to write D:\aifix.log
+ * (or C:\users\Public\aifix.log when there is no D: drive).
  */
 #define PSAPI_VERSION 2
 #include <windows.h>
@@ -25,7 +24,7 @@
 #include <wchar.h>
 #include <wctype.h>
 
-/* ---- msimg32 exports (Wine's msimg32 forwards all of them to gdi32 as well) ---- */
+/* ---- msimg32 exports ---- */
 
 BOOL WINAPI proxy_AlphaBlend(HDC dst, int dx, int dy, int dw, int dh, HDC src, int sx, int sy, int sw, int sh,
                              BLENDFUNCTION blend)
@@ -53,16 +52,16 @@ BOOL WINAPI proxy_DllInitialize(HINSTANCE inst, DWORD reason, LPVOID reserved)
     return TRUE;
 }
 
-/* ---- logging ---- */
+/* ---- optional log ---- */
 
 static FILE *log_file;
-static LONG log_lines;
 static CRITICAL_SECTION log_lock;
+static LONG log_lines;
 
 static void log_line(const char *format, ...)
 {
     va_list args;
-    if (!log_file || InterlockedIncrement(&log_lines) > 3000) return;
+    if (!log_file || InterlockedIncrement(&log_lines) > 2000) return;
     EnterCriticalSection(&log_lock);
     va_start(args, format);
     vfprintf(log_file, format, args);
@@ -72,7 +71,7 @@ static void log_line(const char *format, ...)
     LeaveCriticalSection(&log_lock);
 }
 
-/* ---- buffers whose row length Illustrator declared to GDI+ ---- */
+/* ---- buffers whose row length was declared to GDI+ ---- */
 
 #define MAX_BUFFERS 1024
 
@@ -90,26 +89,20 @@ static void remember_buffer(const BYTE *scan0, int width, int height, int stride
 {
     int i;
     EnterCriticalSection(&buffer_lock);
-    for (i = 0; i < MAX_BUFFERS; i++)
+    for (i = 0; i < MAX_BUFFERS && buffers[i].scan0 != scan0; i++);
+    if (i == MAX_BUFFERS)
     {
-        if (buffers[i].scan0 == scan0)
-        {
-            buffers[i].width = width;
-            buffers[i].height = height;
-            buffers[i].stride = stride;
-            LeaveCriticalSection(&buffer_lock);
-            return;
-        }
+        i = next_buffer;
+        next_buffer = (next_buffer + 1) % MAX_BUFFERS;
     }
-    buffers[next_buffer].scan0 = scan0;
-    buffers[next_buffer].width = width;
-    buffers[next_buffer].height = height;
-    buffers[next_buffer].stride = stride;
-    next_buffer = (next_buffer + 1) % MAX_BUFFERS;
+    buffers[i].scan0 = scan0;
+    buffers[i].width = width;
+    buffers[i].height = height;
+    buffers[i].stride = stride;
     LeaveCriticalSection(&buffer_lock);
 }
 
-/* Returns the declared stride of this exact buffer when it is wider than width * 4, otherwise 0. */
+/* The stride declared for exactly this buffer when it is longer than width * 4, otherwise 0. */
 static int declared_stride(const void *bits, int width, int height)
 {
     int i, stride = 0;
@@ -137,30 +130,18 @@ static BYTE *repack(const void *bits, int width, int height, int stride)
     return tight;
 }
 
-static const char *caller_name(void *address, char *buffer, DWORD size)
-{
-    HMODULE module = NULL;
-    char *slash;
-    buffer[0] = 0;
-    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            (LPCSTR)address, &module) || !GetModuleFileNameA(module, buffer, size))
-        return "?";
-    slash = strrchr(buffer, '\\');
-    return slash ? slash + 1 : buffer;
-}
-
-static LONG diag_scan0, diag_create, diag_setbits;
-
 /* ---- hooks ---- */
 
-typedef HBITMAP (WINAPI *CreateBitmap_fn)(int, int, UINT, UINT, const void *);
-typedef LONG (WINAPI *SetBitmapBits_fn)(HBITMAP, DWORD, const void *);
 typedef int (WINAPI *GdipCreateBitmapFromScan0_fn)(int, int, int, int, BYTE *, void **);
+typedef HBITMAP (WINAPI *CreateBitmap_fn)(int, int, UINT, UINT, const void *);
+typedef HBITMAP (WINAPI *CreateBitmapIndirect_fn)(const BITMAP *);
+typedef LONG (WINAPI *SetBitmapBits_fn)(HBITMAP, DWORD, const void *);
 
-static CreateBitmap_fn real_CreateBitmap;
-static SetBitmapBits_fn real_SetBitmapBits;
 static GdipCreateBitmapFromScan0_fn real_GdipCreateBitmapFromScan0;
-static LONG repacked_count;
+static CreateBitmap_fn real_CreateBitmap;
+static CreateBitmapIndirect_fn real_CreateBitmapIndirect;
+static SetBitmapBits_fn real_SetBitmapBits;
+static LONG repacked;
 
 static int WINAPI hook_GdipCreateBitmapFromScan0(int width, int height, int stride, int format, BYTE *scan0,
                                                  void **bitmap)
@@ -169,96 +150,20 @@ static int WINAPI hook_GdipCreateBitmapFromScan0(int width, int height, int stri
         real_GdipCreateBitmapFromScan0 = (GdipCreateBitmapFromScan0_fn)GetProcAddress(
             LoadLibraryW(L"gdiplus.dll"), "GdipCreateBitmapFromScan0");
 
-    /* PIXELFORMATBPP(format) == 32: remember buffers with padded rows */
+    /* PIXELFORMATBPP(format) == 32 with padded rows */
     if (scan0 && width > 0 && height > 0 && ((format >> 8) & 0xff) == 32 && stride > width * 4)
-    {
-        char name[MAX_PATH];
         remember_buffer(scan0, width, height, stride);
-        if (width >= 100 && InterlockedIncrement(&diag_scan0) <= 300)
-            log_line("GdipCreateBitmapFromScan0 %dx%d stride %d fmt %#x scan0 %p from %s", width, height, stride,
-                     format, scan0, caller_name(__builtin_return_address(0), name, sizeof(name)));
-    }
 
     return real_GdipCreateBitmapFromScan0(width, height, stride, format, scan0, bitmap);
 }
-
-static HBITMAP WINAPI hook_CreateBitmap(int width, int height, UINT planes, UINT bpp, const void *bits)
-{
-    if (bits && bpp == 32 && planes == 1 && width > 0 && height > 0)
-    {
-        int stride = declared_stride(bits, width, height);
-        if ((width & 3) && InterlockedIncrement(&diag_create) <= 300)
-        {
-            char name[MAX_PATH];
-            log_line("CreateBitmap %dx%d bits %p from %s: declared stride %d", width, height, bits,
-                     caller_name(__builtin_return_address(0), name, sizeof(name)), stride);
-        }
-        if (stride)
-        {
-            BYTE *tight = repack(bits, width, height, stride);
-            if (tight)
-            {
-                HBITMAP result = real_CreateBitmap(width, height, planes, bpp, tight);
-                free(tight);
-                if (InterlockedIncrement(&repacked_count) <= 500)
-                    log_line("CreateBitmap %dx%d: repacked rows %d -> %d bytes", width, height, stride, width * 4);
-                return result;
-            }
-        }
-    }
-    return real_CreateBitmap(width, height, planes, bpp, bits);
-}
-
-static LONG WINAPI hook_SetBitmapBits(HBITMAP bitmap, DWORD count, const void *bits)
-{
-    BITMAP info;
-    if (bits && GetObjectW(bitmap, sizeof(info), &info) == sizeof(info) && info.bmBitsPixel == 32 && info.bmPlanes == 1)
-    {
-        int stride = declared_stride(bits, info.bmWidth, info.bmHeight);
-        if ((info.bmWidth & 3) && InterlockedIncrement(&diag_setbits) <= 300)
-        {
-            char name[MAX_PATH];
-            log_line("SetBitmapBits %ldx%ld count %lu bits %p from %s: declared stride %d", info.bmWidth,
-                     info.bmHeight, count, bits, caller_name(__builtin_return_address(0), name, sizeof(name)), stride);
-        }
-        if (stride)
-        {
-            BYTE *tight = repack(bits, info.bmWidth, info.bmHeight, stride);
-            if (tight)
-            {
-                LONG result = real_SetBitmapBits(bitmap, (DWORD)info.bmWidth * 4 * info.bmHeight, tight);
-                free(tight);
-                if (InterlockedIncrement(&repacked_count) <= 500)
-                    log_line("SetBitmapBits %ldx%ld: repacked rows %d -> %ld bytes", info.bmWidth, info.bmHeight,
-                             stride, info.bmWidth * 4);
-                return result;
-            }
-        }
-    }
-    return real_SetBitmapBits(bitmap, count, bits);
-}
-
-/* CreateBitmapIndirect: the BITMAP itself states the row length (bmWidthBytes). Wine's gdi32 ignores it and reads
- * rows of width * 4 bytes, so repack to that when the caller's rows are longer. */
-typedef HBITMAP (WINAPI *CreateBitmapIndirect_fn)(const BITMAP *);
-static CreateBitmapIndirect_fn real_CreateBitmapIndirect;
-static LONG diag_indirect;
 
 static HBITMAP WINAPI hook_CreateBitmapIndirect(const BITMAP *bm)
 {
     if (bm && bm->bmBits && bm->bmBitsPixel == 32 && bm->bmPlanes == 1 && bm->bmWidth > 0 && bm->bmHeight > 0)
     {
         int width = bm->bmWidth, height = bm->bmHeight;
-        int declared = declared_stride(bm->bmBits, width, height);
-        int stride = bm->bmWidthBytes > width * 4 ? bm->bmWidthBytes : declared;
+        int stride = bm->bmWidthBytes > width * 4 ? bm->bmWidthBytes : declared_stride(bm->bmBits, width, height);
 
-        if ((width & 3) && InterlockedIncrement(&diag_indirect) <= 300)
-        {
-            char name[MAX_PATH];
-            log_line("CreateBitmapIndirect %dx%d widthBytes %d bits %p from %s: declared stride %d", width, height,
-                     bm->bmWidthBytes, bm->bmBits, caller_name(__builtin_return_address(0), name, sizeof(name)),
-                     declared);
-        }
         if (stride > width * 4)
         {
             BYTE *tight = repack(bm->bmBits, width, height, stride);
@@ -270,9 +175,8 @@ static HBITMAP WINAPI hook_CreateBitmapIndirect(const BITMAP *bm)
                 copy.bmBits = tight;
                 result = real_CreateBitmapIndirect(&copy);
                 free(tight);
-                if (InterlockedIncrement(&repacked_count) <= 500)
-                    log_line("CreateBitmapIndirect %dx%d: repacked rows %d -> %d bytes", width, height, stride,
-                             width * 4);
+                InterlockedIncrement(&repacked);
+                log_line("CreateBitmapIndirect %dx%d: rows %d -> %d bytes", width, height, stride, width * 4);
                 return result;
             }
         }
@@ -280,75 +184,55 @@ static HBITMAP WINAPI hook_CreateBitmapIndirect(const BITMAP *bm)
     return real_CreateBitmapIndirect(bm);
 }
 
-/* Diagnostics only: other ways a 32 bpp image with an odd width can reach GDI. */
-typedef int (WINAPI *SetDIBits_fn)(HDC, HBITMAP, UINT, UINT, const void *, const BITMAPINFO *, UINT);
-typedef int (WINAPI *StretchDIBits_fn)(HDC, int, int, int, int, int, int, int, int, const void *, const BITMAPINFO *,
-                                       UINT, DWORD);
-typedef int (WINAPI *SetDIBitsToDevice_fn)(HDC, int, int, DWORD, DWORD, int, int, UINT, UINT, const void *,
-                                           const BITMAPINFO *, UINT);
-typedef HBITMAP (WINAPI *CreateDIBitmap_fn)(HDC, const BITMAPINFOHEADER *, DWORD, const void *, const BITMAPINFO *,
-                                            UINT);
-static SetDIBits_fn real_SetDIBits;
-static StretchDIBits_fn real_StretchDIBits;
-static SetDIBitsToDevice_fn real_SetDIBitsToDevice;
-static CreateDIBitmap_fn real_CreateDIBitmap;
-static LONG diag_dib;
-
-static void log_dib(const char *function, const void *bits, const BITMAPINFO *info, void *caller)
+static HBITMAP WINAPI hook_CreateBitmap(int width, int height, UINT planes, UINT bpp, const void *bits)
 {
-    if (bits && info && info->bmiHeader.biBitCount == 32 && (info->bmiHeader.biWidth & 3) &&
-        InterlockedIncrement(&diag_dib) <= 300)
+    if (bits && bpp == 32 && planes == 1 && width > 0 && height > 0)
     {
-        char name[MAX_PATH];
-        log_line("%s %ldx%ld bits %p from %s: declared stride %d", function, info->bmiHeader.biWidth,
-                 info->bmiHeader.biHeight, bits, caller_name(caller, name, sizeof(name)),
-                 declared_stride(bits, info->bmiHeader.biWidth, labs(info->bmiHeader.biHeight)));
+        int stride = declared_stride(bits, width, height);
+        BYTE *tight = stride ? repack(bits, width, height, stride) : NULL;
+        if (tight)
+        {
+            HBITMAP result = real_CreateBitmap(width, height, planes, bpp, tight);
+            free(tight);
+            InterlockedIncrement(&repacked);
+            log_line("CreateBitmap %dx%d: rows %d -> %d bytes", width, height, stride, width * 4);
+            return result;
+        }
     }
+    return real_CreateBitmap(width, height, planes, bpp, bits);
 }
 
-static int WINAPI hook_SetDIBits(HDC hdc, HBITMAP bitmap, UINT start, UINT lines, const void *bits,
-                                 const BITMAPINFO *info, UINT usage)
+static LONG WINAPI hook_SetBitmapBits(HBITMAP bitmap, DWORD count, const void *bits)
 {
-    log_dib("SetDIBits", bits, info, __builtin_return_address(0));
-    return real_SetDIBits(hdc, bitmap, start, lines, bits, info, usage);
+    BITMAP info;
+    if (bits && GetObjectW(bitmap, sizeof(info), &info) == sizeof(info) && info.bmBitsPixel == 32 && info.bmPlanes == 1)
+    {
+        int stride = declared_stride(bits, info.bmWidth, info.bmHeight);
+        BYTE *tight = stride ? repack(bits, info.bmWidth, info.bmHeight, stride) : NULL;
+        if (tight)
+        {
+            LONG result = real_SetBitmapBits(bitmap, (DWORD)info.bmWidth * 4 * info.bmHeight, tight);
+            free(tight);
+            InterlockedIncrement(&repacked);
+            log_line("SetBitmapBits %ldx%ld: rows %d -> %ld bytes", info.bmWidth, info.bmHeight, stride,
+                     info.bmWidth * 4);
+            return result;
+        }
+    }
+    return real_SetBitmapBits(bitmap, count, bits);
 }
-
-static int WINAPI hook_StretchDIBits(HDC hdc, int xd, int yd, int wd, int hd, int xs, int ys, int ws, int hs,
-                                     const void *bits, const BITMAPINFO *info, UINT usage, DWORD rop)
-{
-    log_dib("StretchDIBits", bits, info, __builtin_return_address(0));
-    return real_StretchDIBits(hdc, xd, yd, wd, hd, xs, ys, ws, hs, bits, info, usage, rop);
-}
-
-static int WINAPI hook_SetDIBitsToDevice(HDC hdc, int xd, int yd, DWORD w, DWORD h, int xs, int ys, UINT start,
-                                         UINT lines, const void *bits, const BITMAPINFO *info, UINT usage)
-{
-    log_dib("SetDIBitsToDevice", bits, info, __builtin_return_address(0));
-    return real_SetDIBitsToDevice(hdc, xd, yd, w, h, xs, ys, start, lines, bits, info, usage);
-}
-
-static HBITMAP WINAPI hook_CreateDIBitmap(HDC hdc, const BITMAPINFOHEADER *header, DWORD init, const void *bits,
-                                          const BITMAPINFO *info, UINT usage)
-{
-    log_dib("CreateDIBitmap", bits, info, __builtin_return_address(0));
-    return real_CreateDIBitmap(hdc, header, init, bits, info, usage);
-}
-
-static HMODULE self_module;
 
 /* ---- import table patching of Adobe modules ---- */
+
+static HMODULE self_module;
 
 static void *replacement_for(const char *dll, const char *name)
 {
     if (!_stricmp(dll, "gdi32.dll") || !_stricmp(dll, "gdi32"))
     {
+        if (!strcmp(name, "CreateBitmapIndirect")) return (void *)hook_CreateBitmapIndirect;
         if (!strcmp(name, "CreateBitmap")) return (void *)hook_CreateBitmap;
         if (!strcmp(name, "SetBitmapBits")) return (void *)hook_SetBitmapBits;
-        if (!strcmp(name, "CreateBitmapIndirect")) return (void *)hook_CreateBitmapIndirect;
-        if (!strcmp(name, "SetDIBits")) return (void *)hook_SetDIBits;
-        if (!strcmp(name, "StretchDIBits")) return (void *)hook_StretchDIBits;
-        if (!strcmp(name, "SetDIBitsToDevice")) return (void *)hook_SetDIBitsToDevice;
-        if (!strcmp(name, "CreateDIBitmap")) return (void *)hook_CreateDIBitmap;
     }
     else if (!_stricmp(dll, "gdiplus.dll") || !_stricmp(dll, "gdiplus"))
     {
@@ -371,11 +255,11 @@ static int patch_thunks(BYTE *base, const char *dll, IMAGE_THUNK_DATA *names, IM
         if (!(replacement = replacement_for(dll, (const char *)import->Name))) continue;
         if (slots->u1.Function == (ULONG_PTR)replacement) continue;
 
+        /* keep the page executable: an import table may share a page with code another thread is running */
         if (VirtualProtect(&slots->u1.Function, sizeof(slots->u1.Function), PAGE_EXECUTE_READWRITE, &old))
         {
             slots->u1.Function = (ULONG_PTR)replacement;
             VirtualProtect(&slots->u1.Function, sizeof(slots->u1.Function), old, &old);
-            log_line("  %s!%s", dll, (const char *)import->Name);
             patched++;
         }
     }
@@ -445,8 +329,7 @@ static void scan_modules(void)
     for (i = 0; i < count; i++)
     {
         int patched;
-        if (!is_adobe_module(modules[i])) continue;
-        if ((patched = patch_module(modules[i])))
+        if (is_adobe_module(modules[i]) && (patched = patch_module(modules[i])))
         {
             char name[MAX_PATH];
             GetModuleFileNameA(modules[i], name, MAX_PATH);
@@ -464,13 +347,13 @@ static DWORD WINAPI scanner_thread(void *arg)
         real_GdipCreateBitmapFromScan0 =
             (GdipCreateBitmapFromScan0_fn)GetProcAddress(gdiplus, "GdipCreateBitmapFromScan0");
 
-    /* Adobe loads many modules later; keep patching new ones for a while. */
+    /* Adobe loads more modules later (plug-ins, panels); keep patching new ones for a while. */
     while (GetTickCount() - start < 10 * 60 * 1000)
     {
         scan_modules();
         Sleep(GetTickCount() - start < 60 * 1000 ? 200 : 2000);
     }
-    log_line("scanner finished, %ld buffer(s) repacked", repacked_count);
+    log_line("done, %ld image(s) repacked", repacked);
     return 0;
 }
 
@@ -487,6 +370,9 @@ static BOOL is_illustrator(void)
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
+    HMODULE gdi32;
+    WCHAR flag[8];
+
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(instance);
     if (!is_illustrator()) return TRUE;
@@ -495,27 +381,22 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
     InitializeCriticalSection(&log_lock);
     InitializeCriticalSection(&buffer_lock);
 
-    log_file = _wfopen(GetDriveTypeW(L"D:\\") > DRIVE_NO_ROOT_DIR ? L"D:\\aifix.log" : L"C:\\users\\Public\\aifix.log", L"w");
+    if (GetEnvironmentVariableW(L"AIFIX_LOG", flag, ARRAYSIZE(flag)) && flag[0] == L'1')
+        log_file = _wfopen(GetDriveTypeW(L"D:\\") > DRIVE_NO_ROOT_DIR ? L"D:\\aifix.log" : L"C:\\users\\Public\\aifix.log",
+                           L"w");
     log_line("aifix active in Illustrator.exe (pid %lu)", GetCurrentProcessId());
 
-    real_CreateBitmap = (CreateBitmap_fn)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "CreateBitmap");
-    real_SetBitmapBits = (SetBitmapBits_fn)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "SetBitmapBits");
-    {
-        HMODULE gdi32 = GetModuleHandleW(L"gdi32.dll");
-        real_CreateBitmapIndirect = (CreateBitmapIndirect_fn)GetProcAddress(gdi32, "CreateBitmapIndirect");
-        real_SetDIBits = (SetDIBits_fn)GetProcAddress(gdi32, "SetDIBits");
-        real_StretchDIBits = (StretchDIBits_fn)GetProcAddress(gdi32, "StretchDIBits");
-        real_SetDIBitsToDevice = (SetDIBitsToDevice_fn)GetProcAddress(gdi32, "SetDIBitsToDevice");
-        real_CreateDIBitmap = (CreateDIBitmap_fn)GetProcAddress(gdi32, "CreateDIBitmap");
-    }
-    if (!real_CreateBitmap || !real_SetBitmapBits || !real_CreateBitmapIndirect || !real_SetDIBits ||
-        !real_StretchDIBits || !real_SetDIBitsToDevice || !real_CreateDIBitmap)
+    gdi32 = GetModuleHandleW(L"gdi32.dll");
+    real_CreateBitmapIndirect = (CreateBitmapIndirect_fn)GetProcAddress(gdi32, "CreateBitmapIndirect");
+    real_CreateBitmap = (CreateBitmap_fn)GetProcAddress(gdi32, "CreateBitmap");
+    real_SetBitmapBits = (SetBitmapBits_fn)GetProcAddress(gdi32, "SetBitmapBits");
+    if (!real_CreateBitmapIndirect || !real_CreateBitmap || !real_SetBitmapBits)
     {
         log_line("gdi32 functions not found, aifix disabled");
         return TRUE;
     }
 
-    /* The thread starts once the loader lock is released, i.e. after all static imports are bound. */
+    /* The thread runs once the loader lock is released, i.e. after all static imports are bound. */
     CloseHandle(CreateThread(NULL, 0, scanner_thread, NULL, 0, NULL));
     return TRUE;
 }

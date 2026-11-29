@@ -1089,33 +1089,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 debugDialog.show();
                 drawerLayout.closeDrawers();
                 break;
-            case R.id.main_menu_dump_windows:
-                drawerLayout.closeDrawers();
-                dumpWindows();
-                break;
             case R.id.main_menu_exit:
                 drawerLayout.closeDrawers();
                 exit();
                 break;
         }
         return true;
-    }
-
-    /** Debug: saves every mapped window's content as PNG (see WindowDumper) into the session's log folder. */
-    private void dumpWindows() {
-        new Thread(() -> {
-            try {
-                File base = com.winlator.cmod.logs.SessionLog.currentDir();
-                if (base == null) base = com.winlator.cmod.logs.LogFiles.root(this);
-                File dir = com.winlator.cmod.xserver.WindowDumper.dumpAll(xServer, base);
-                Log.i("AdobeFix", "Windows dumped to " + dir.getAbsolutePath());
-                AppUtils.showToast(this, "Windows saved to " + dir.getAbsolutePath());
-            }
-            catch (Throwable e) {
-                Log.e("AdobeFix", "Window dump failed", e);
-                AppUtils.showToast(this, "Window dump failed: " + e.getMessage());
-            }
-        }, "WindowDumper").start();
     }
 
     private void showPerformanceDialog() {
