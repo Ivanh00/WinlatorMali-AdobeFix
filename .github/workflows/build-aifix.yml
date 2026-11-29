@@ -1,0 +1,50 @@
+name: Build aifix (Illustrator skewed UI workaround)
+
+on:
+  push:
+    branches: [illustrator-fix]
+    paths: ['tools/aifix/**', '.github/workflows/build-aifix.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+
+      - name: Build msimg32.dll (aifix)
+        run: |
+          mkdir -p out
+          x86_64-w64-mingw32-gcc -O2 -Wall -shared -o out/msimg32.dll \
+            tools/aifix/aifix.c tools/aifix/msimg32.def -lgdi32 -lpsapi -static-libgcc
+          x86_64-w64-mingw32-strip out/msimg32.dll
+          echo "== exports"; x86_64-w64-mingw32-objdump -p out/msimg32.dll | sed -n '/Export Address Table/,/^$/p;/\[Ordinal\/Name Pointer\] Table/,/^$/p'
+          echo "== imports"; x86_64-w64-mingw32-objdump -p out/msimg32.dll | grep "DLL Name"
+          cp tools/aifix/aifix.c tools/aifix/msimg32.def out/
+          cat > out/README.txt <<'EOF'
+          aifix - workaround for skewed panels/icons in Adobe Illustrator CC 2015 under Wine.
+
+          Install (Illustrator container):
+          1. Copy msimg32.dll next to Illustrator.exe:
+             C:\Program Files\Adobe\Adobe Illustrator CC 2015\Support Files\Contents\Windows\
+          2. winecfg -> Libraries -> add "msimg32" -> Edit -> "Native then Builtin".
+          3. Start Illustrator. D:\aifix.log shows what was fixed.
+          Undo: remove the msimg32 entry in winecfg and delete the file.
+          Other programs are not affected: the fix only activates inside Illustrator.exe.
+          EOF
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: aifix
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
