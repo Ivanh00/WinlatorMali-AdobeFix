@@ -43,7 +43,8 @@ jobs:
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           for apk in $(find apk -name '*.apk'); do
             echo "== $apk"
-            "$APKSIGNER" verify --print-certs "$apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
+            "$APKSIGNER" verify --verbose --print-certs "$apk" 2>&1 | grep -v "^WARNING" | tee verify.txt
+            grep -q "^Verifies" verify.txt || { echo "::error::$apk does not verify"; exit 1; }
           done
 
       - name: Collect release files
