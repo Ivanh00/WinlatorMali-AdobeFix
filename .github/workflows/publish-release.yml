@@ -1,0 +1,78 @@
+name: Publish draft release
+
+# Collects a finished APK build and the aifix build into a draft GitHub release, so the files are kept
+# (workflow artifacts expire). Draft releases are only visible to the repository owner until published.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_run_id:
+        description: 'Run ID of "Build Winlator Mali APK"'
+        required: true
+      aifix_run_id:
+        description: 'Run ID of "Build aifix"'
+        required: true
+      tag:
+        description: 'Release tag (created when the draft is published)'
+        required: true
+        default: 'v1.2.1-adobefix-1'
+      title:
+        description: 'Release title'
+        required: true
+        default: 'Winlator Mali AdobeFix 1.2.1'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Download build outputs
+        run: |
+          gh run download "${{ inputs.apk_run_id }}" -R "$REPO" -D apk
+          gh run download "${{ inputs.aifix_run_id }}" -R "$REPO" -n aifix -D aifix
+          find apk aifix -type f -exec ls -la {} \;
+
+      - name: Verify APK signature
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          for apk in $(find apk -name '*.apk'); do
+            echo "== $apk"
+            "$APKSIGNER" verify --print-certs "$apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
+          done
+
+      - name: Collect release files
+        run: |
+          mkdir -p release
+          for apk in $(find apk -name '*.apk'); do
+            flavor=$(basename "$(dirname "$(dirname "$apk")")")
+            type=$(basename "$(dirname "$apk")")
+            cp "$apk" "release/WinlatorMali-AdobeFix-1.2.1-${flavor}-${type}.apk"
+          done
+          cp aifix/aifix-install.exe aifix/msimg32.dll release/
+          cp aifix/README.md release/aifix-README.md
+          ls -la release
+
+      - name: Create draft release
+        run: |
+          cat > notes.md <<'EOF'
+          Winlator Mali 1.2.1 Bionic with the AdobeFix changes, for the Samsung Galaxy Tab S11 Ultra (Mali).
+
+          **APK**
+          - Signed with the project's stable key: later builds can be installed over this one without losing containers.
+          - First install over an older build signed with a different key requires uninstalling it first (containers are lost).
+          - X server: oversized windows (Wine uses up to 65535 px) are clamped instead of crashing the app; image
+            drawing fixed for 1-bit images, row lengths, clipping and ShmPutImage offsets; GetImage keeps row length.
+
+          **aifix** (Adobe Illustrator CC 2015 skewed panels/dialogs, WineHQ bug 49100)
+          - In the Illustrator container run `aifix-install.exe` from the File Manager (copy it to Download/D: first).
+          - Run it again to update or remove the fix. Details: `aifix-README.md`.
+          EOF
+          gh release create "${{ inputs.tag }}" release/* -R "$REPO" --draft \
+            --target "${{ github.sha }}" --title "${{ inputs.title }}" --notes-file notes.md
+          gh release view "${{ inputs.tag }}" -R "$REPO" --json url,isDraft,assets -q '.url, .isDraft, (.assets[] | "\(.name) \(.size)")'
