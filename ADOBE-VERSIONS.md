@@ -1,97 +1,96 @@
-# Winlator Mali AdobeFix – verzije i uputstvo za instalaciju
+# Winlator Mali AdobeFix – versions and installation guide
 
-Fork Winlator Mali 1.2.1 (Bionic) prilagođen za **Adobe Photoshop CC 2015** i **Adobe Illustrator CC 2015**
-na tabletu **Samsung Galaxy Tab S11 Ultra** (MediaTek Dimensity / Mali GPU).
+A fork of Winlator Mali 1.2.1 (Bionic) adapted for **Adobe Photoshop CC 2015** and **Adobe Illustrator CC 2015**
+on the **Samsung Galaxy Tab S11 Ultra** (MediaTek Dimensity / Mali GPU).
 
-Isti dokument postoji na sve tri grane. Svaka grana je jedna verzija:
+This document exists on all three branches. Each branch is one version:
 
-| Verzija | Grana | Photoshop | Illustrator | Za koga |
+| Version | Branch | Photoshop | Illustrator | For |
 |---|---|---|---|---|
-| 1 | [`bionic-mali-1.2`](https://github.com/Ivanh00/WinlatorMali-AdobeFix/tree/bionic-mali-1.2) | ✅ radi | ❌ interfejs iskošen, praktično neupotrebljiv | stabilna verzija za Photoshop |
-| 2 | [`illustrator-fix`](https://github.com/Ivanh00/WinlatorMali-AdobeFix/tree/illustrator-fix) | ✅ radi | ✅ radi uz `aifix` (ručna instalacija) | razvojna verzija sa dijagnostičkim alatima |
-| 3 | [`adobefix-final`](https://github.com/Ivanh00/WinlatorMali-AdobeFix/tree/adobefix-final) | ✅ radi | ✅ radi uz `aifix-install.exe` (jedan klik) | **preporučena** |
+| 1 | [`bionic-mali-1.2`](https://github.com/Ivanh00/WinlatorMali-AdobeFix/tree/bionic-mali-1.2) | ✅ works | ❌ UI skewed, practically unusable | stable version for Photoshop |
+| 2 | [`illustrator-fix`](https://github.com/Ivanh00/WinlatorMali-AdobeFix/tree/illustrator-fix) | ✅ works | ✅ works with `aifix` (manual install) | development version with diagnostic tools |
+| 3 | [`adobefix-final`](https://github.com/Ivanh00/WinlatorMali-AdobeFix/tree/adobefix-final) | ✅ works | ✅ works with `aifix-install.exe` (one click) | **recommended** |
 
-`aifix` (ispravka za Illustrator) je zaseban Windows DLL koji se instalira **unutar kontejnera** – ne zavisi
-od verzije aplikacije, pa se može dodati i verziji 1.
-
----
-
-## Verzija 1 – `bionic-mali-1.2` (Photoshop)
-
-**Šta sadrži**
-- Ispravka rušenja Winlatora pri pokretanju Adobe programa: Wine pravi prozor širine 65535 piksela, što je
-  prelazilo 16-bitni opseg i rušilo aplikaciju (`capacity < 0`). Takvi prozori se sada skraćuju umesto da ruše
-  aplikaciju.
-- Provere ispravnosti X11 zahteva (veličine prozora i pixmapa, GetImage) i dijagnostički log `AdobeFix`.
-- Box64 preset *Adobe Compatibility* i flavor `adobefix` (zasebna aplikacija `com.winlator.adobefix`).
-
-**Photoshop CC 2015:** radi.
-
-**Illustrator CC 2015: ne radi kako treba.** Pokreće se, ali su panel sa alatkama, kontrolna traka, dijalozi
-(npr. „What's New”) i ikonice **dijagonalno iskošeni**, a meniji i alatke često ne reaguju. Ovako izgleda
-(snimak napravljen unutar Wine-a):
-
-![Illustrator „What's New” – iskošen prikaz](docs/images/illustrator-whats-new-skewed.png)
-
-![Illustrator glavni prozor – iskošen panel sa alatkama i kontrolna traka](docs/images/illustrator-main-window-skewed.png)
-
-Uzrok nije u Winlatoru nego u Wine-u (vidi [Tehnički uzrok](#tehnički-uzrok)); ispravlja ga `aifix`
-(verzije 2 i 3).
+`aifix` (the Illustrator fix) is a separate Windows DLL installed **inside the container**. It does not depend on
+the app version, so it can be added to version 1 as well.
 
 ---
 
-## Verzija 2 – `illustrator-fix` (razvojna)
+## Version 1 – `bionic-mali-1.2` (Photoshop)
 
-Sve iz verzije 1, plus:
-- ispravke iscrtavanja slika u Winlatorovom X serveru (1-bitne slike, dužina reda, sečenje na ivicama,
-  ShmPutImage offset, GetImage; GC funkcije osim COPY više ne ruše aplikaciju);
-- dijagnostički alati korišćeni pri traženju greške: stavka menija **Dump windows (debug)**, `wincapture.exe`,
-  workflow za patchovani `d2d1.dll`;
-- `aifix` u dijagnostičkoj varijanti: ispravka radi, a **uvek** upisuje log u `D:\aifix.log`.
+**What it contains**
+- Fix for Winlator crashing when Adobe programs start: Wine creates a window 65535 pixels wide, which overflowed
+  a 16-bit value and crashed the app (`capacity < 0`). Such windows are now clamped instead of crashing the app.
+- Validation of X11 requests (window and pixmap sizes, GetImage) and an `AdobeFix` diagnostic log.
+- Box64 preset *Adobe Compatibility* and the `adobefix` flavor (separate app `com.winlator.adobefix`).
 
-Illustrator radi uz ručnu instalaciju `aifix` – vidi [Ručna instalacija aifix](#ručna-instalacija-aifix).
+**Photoshop CC 2015:** works.
 
----
+**Illustrator CC 2015: does not work properly.** It starts, but the tools panel, the control bar, dialogs
+(e.g. "What's New") and icons are **skewed diagonally**, and menus and tools often do not respond. This is how it
+looks (captured inside Wine):
 
-## Verzija 3 – `adobefix-final` (preporučena)
+![Illustrator "What's New" – skewed](docs/images/illustrator-whats-new-skewed.png)
 
-Sve iz verzije 2, plus:
-- **`aifix-install.exe`** – instalacija ispravke za Illustrator jednim klikom (i uklanjanje);
-- `aifix` bez dijagnostike (log samo uz `AIFIX_LOG=1`);
-- uklonjeni dijagnostički alati iz verzije 2;
-- **stalni ključ za potpisivanje APK-a**: svaki novi APK sa ove grane instalira se preko prethodnog bez gubitka
-  kontejnera (ključ je u GitHub Secrets repozitorijuma);
-- workflow *Publish draft release* koji APK i `aifix` pakuje u (neobjavljeni) GitHub release.
+![Illustrator main window – skewed tools panel and control bar](docs/images/illustrator-main-window-skewed.png)
+
+The cause is in Wine, not in Winlator (see [Technical cause](#technical-cause)); `aifix` fixes it
+(versions 2 and 3).
 
 ---
 
-## Korak 1 – Napravi APK
+## Version 2 – `illustrator-fix` (development)
 
-1. Na GitHub-u otvori **Actions** → **Build Winlator Mali APK** → **Run workflow**.
-2. Izaberi granu (verziju): `bionic-mali-1.2`, `illustrator-fix` ili `adobefix-final`.
-3. **Flavor:** `standard` (aplikacija `com.winlator.mali`, zadržava postojeće kontejnere pri ažuriranju).
-   `adobefix` je zasebna aplikacija sa svojim kontejnerima.
-4. **Build type:** `debug` ili `release` (oba rade; na `adobefix-final` oba su potpisana stalnim ključem).
-5. Kad se build završi (≈ 3 min), na dnu stranice builda u **Artifacts** preuzmi `winlator-mali-standard-…`.
-   Artifacts se brišu posle 14 dana – APK sačuvaj kod sebe.
+Everything from version 1, plus:
+- image drawing fixes in Winlator's X server (1-bit images, row length, clipping at the edges, ShmPutImage offset,
+  GetImage; GC functions other than COPY no longer crash the app);
+- diagnostic tools used to find the bug: the **Dump windows (debug)** menu item, `wincapture.exe`, a workflow
+  for a patched `d2d1.dll`;
+- `aifix` in its diagnostic variant: the fix works and **always** writes a log to `D:\aifix.log`.
 
-## Korak 2 – Instaliraj APK
+Illustrator works with a manual `aifix` install – see [Manual aifix installation](#manual-aifix-installation).
 
-> ⚠️ **Potpis APK-a.** Android dozvoljava instalaciju preko postojeće aplikacije samo ako je APK potpisan istim
-> ključem. Buildovi sa grana `bionic-mali-1.2` i `illustrator-fix` dobijaju **nasumičan** ključ pri svakom buildu,
-> pa se ne mogu instalirati jedan preko drugog („Aplikacija nije instalirana”).
-> Deinstalacija aplikacije **briše sve kontejnere** (i instalirane Adobe programe).
+---
+
+## Version 3 – `adobefix-final` (recommended)
+
+Everything from version 2, plus:
+- **`aifix-install.exe`** – one-click install (and removal) of the Illustrator fix;
+- `aifix` without diagnostics (log only with `AIFIX_LOG=1`);
+- the diagnostic tools from version 2 removed;
+- **a stable APK signing key**: every new APK from this branch installs over the previous one without losing
+  containers (the key is stored in the repository's GitHub Secrets);
+- a *Publish draft release* workflow that packages the APK and `aifix` into an (unpublished) GitHub release.
+
+---
+
+## Step 1 – Build the APK
+
+1. On GitHub open **Actions** → **Build Winlator Mali APK** → **Run workflow**.
+2. Choose the branch (version): `bionic-mali-1.2`, `illustrator-fix` or `adobefix-final`.
+3. **Flavor:** `standard` (app `com.winlator.mali`, keeps existing containers when updating).
+   `adobefix` is a separate app with its own containers.
+4. **Build type:** `debug` or `release` (both work; on `adobefix-final` both are signed with the stable key).
+5. When the build finishes (≈ 3 min), download `winlator-mali-standard-…` from **Artifacts** at the bottom of the
+   build page. Artifacts are deleted after 14 days – keep a copy of the APK.
+
+## Step 2 – Install the APK
+
+> ⚠️ **APK signature.** Android only installs over an existing app when the APK is signed with the same key.
+> Builds from the `bionic-mali-1.2` and `illustrator-fix` branches get a **random** key on every build, so they
+> cannot be installed over each other ("App not installed").
+> Uninstalling the app **deletes all containers** (including installed Adobe programs).
 >
-> Buildovi sa `adobefix-final` imaju **stalni** ključ: prvi put je potrebna deinstalacija stare verzije, a posle toga
-> se svaki novi build instalira normalno preko prethodnog.
+> Builds from `adobefix-final` have a **stable** key: the first time, the old version has to be uninstalled; after
+> that every new build installs normally over the previous one.
 
-1. Kopiraj APK na tablet i otvori ga (dozvoli instalaciju iz nepoznatih izvora ako Android pita).
-2. Ako stiže poruka „Aplikacija nije instalirana”, potpis se razlikuje (vidi upozorenje iznad).
-3. Pri prvom pokretanju sačekaj da Winlator raspakuje sistemske fajlove.
+1. Copy the APK to the tablet and open it (allow installs from unknown sources if Android asks).
+2. If you get "App not installed", the signature differs (see the warning above).
+3. On first start, wait until Winlator has unpacked its system files.
 
-## Korak 3 – Kontejneri
+## Step 3 – Containers
 
-Za svaki program napravi poseban kontejner (**Containers → +**). Provereno sa:
+Create a separate container for each program (**Containers → +**). Tested with:
 
 | | Photoshop CC 2015 | Illustrator CC 2015 |
 |---|---|---|
@@ -99,19 +98,19 @@ Za svaki program napravi poseban kontejner (**Containers → +**). Provereno sa:
 | DX wrapper | `dxvk+vkd3d` | `wined3d` |
 | Graphics driver | `wrapper` | `wrapper` |
 
-Druge kombinacije Wine/DX wrapper-a sa `aifix`-om nisu proverene (iskošenje se javlja u svim, a `aifix` ne zavisi
-od njih, pa bi trebalo da rade).
+Other Wine / DX wrapper combinations with `aifix` have not been tested (the skew appears in all of them and
+`aifix` does not depend on them, so they should work).
 
-Instaliraj Adobe programe u kontejner kao na Windowsu (instaler pokreni iz **File Manager**-a kontejnera).
+Install the Adobe programs in the container as on Windows (run the installer from the container's **File Manager**).
 
-## Korak 4 – Photoshop
+## Step 4 – Photoshop
 
-1. Pokreni Photoshop.
-2. Poruka *„Photoshop has encountered a problem with the display driver…”* je očekivana: Photoshopov test
-   grafičke kartice (`sniffer.exe`) ne radi pod Wine-om, pa Photoshop radi bez GPU ubrzanja. Klikni **OK**.
-3. Poruka o *3D funkcijama i 512 MB vRAM-a*: označi **Don't show again** → **OK**.
-4. Ako se pojavi *„The Libraries extension could not be loaded because it was not properly signed”*
-   (nije obavezno): napravi fajl `adobe-cep.reg` sa sadržajem ispod, pa ga uvezi u kontejneru
+1. Start Photoshop.
+2. The message *"Photoshop has encountered a problem with the display driver…"* is expected: Photoshop's graphics
+   card test (`sniffer.exe`) does not work under Wine, so Photoshop runs without GPU acceleration. Click **OK**.
+3. Message about *3D features and 512 MB of vRAM*: tick **Don't show again** → **OK**.
+4. If *"The Libraries extension could not be loaded because it was not properly signed"* appears (optional):
+   create a file `adobe-cep.reg` with the content below and import it in the container
    (`C:\windows\regedit.exe` → **Registry → Import**):
    ```
    Windows Registry Editor Version 5.00
@@ -122,54 +121,54 @@ Instaliraj Adobe programe u kontejner kao na Windowsu (instaler pokreni iz **Fil
    [HKEY_CURRENT_USER\Software\Adobe\CSXS.7]
    "PlayerDebugMode"="1"
    ```
-5. Ako meniji i ikonice ne reaguju odmah posle pokretanja, verovatno je otvoren dijalog iza glavnog prozora:
-   pritisni **Enter** ili **Esc**, ili pokreni Photoshop ponovo.
+5. If menus and icons do not respond right after start, a dialog is probably open behind the main window:
+   press **Enter** or **Esc**, or start Photoshop again.
 
-## Korak 5 – Illustrator (aifix)
+## Step 5 – Illustrator (aifix)
 
-### Instalacija jednim klikom (verzija 3)
+### One-click installation (version 3)
 
-1. Na GitHub-u: **Actions** → **Build aifix (Illustrator display fix)** → poslednji uspešan build na grani
-   `adobefix-final` → **Artifacts** → `aifix` (ili iz draft release-a, ako postoji).
-2. Raspakuj i kopiraj **`aifix-install.exe`** u **Download** folder tableta (u Winlatoru disk **D:**).
-3. Pokreni Illustrator kontejner, u **File Manager**-u otvori `D:\aifix-install.exe` i potvrdi sa **OK**.
-   Program pronalazi `Illustrator.exe` u `C:\Program Files\Adobe\…`, kopira `msimg32.dll` pored njega i
-   podešava *native* override za `msimg32` **samo za Illustrator.exe**.
-4. Pokreni Illustrator – panel sa alatkama, kontrolna traka i dijalozi se prikazuju ispravno.
-5. Ponovno pokretanje `aifix-install.exe` nudi **ažuriranje** ili **uklanjanje** ispravke.
+1. On GitHub: **Actions** → **Build aifix (Illustrator display fix)** → latest successful build on the
+   `adobefix-final` branch → **Artifacts** → `aifix` (or from the draft release, if there is one).
+2. Unzip it and copy **`aifix-install.exe`** to the tablet's **Download** folder (drive **D:** in Winlator).
+3. Start the Illustrator container, open `D:\aifix-install.exe` in the **File Manager** and confirm with **OK**.
+   The program finds `Illustrator.exe` under `C:\Program Files\Adobe\…`, copies `msimg32.dll` next to it and sets
+   a *native* override for `msimg32` **for Illustrator.exe only**.
+4. Start Illustrator – the tools panel, control bar and dialogs are displayed correctly.
+5. Running `aifix-install.exe` again offers to **update** or **remove** the fix.
 
-### Ručna instalacija aifix
+### Manual aifix installation
 
-(Verzija 2, ili ako instaler ne može da se koristi.)
+(Version 2, or if the installer cannot be used.)
 
-1. Iz artifakta `aifix` uzmi `msimg32.dll`.
-2. Kopiraj ga u
-   `C:\Program Files\Adobe\Adobe Illustrator CC 2015\Support Files\Contents\Windows\` (pored `Illustrator.exe`).
-3. Pokreni `C:\windows\system32\winecfg.exe` → kartica **Libraries** → upiši `msimg32` → **Add** →
-   izaberi ga → **Edit** → **Native then Builtin** → **OK**.
-4. Pokreni Illustrator.
+1. Take `msimg32.dll` from the `aifix` artifact.
+2. Copy it to
+   `C:\Program Files\Adobe\Adobe Illustrator CC 2015\Support Files\Contents\Windows\` (next to `Illustrator.exe`).
+3. Run `C:\windows\system32\winecfg.exe` → **Libraries** tab → type `msimg32` → **Add** →
+   select it → **Edit** → **Native then Builtin** → **OK**.
+4. Start Illustrator.
 
-Uklanjanje: obriši `msimg32.dll` iz Illustrator foldera i `msimg32` iz winecfg → Libraries.
+Removal: delete `msimg32.dll` from the Illustrator folder and `msimg32` from winecfg → Libraries.
 
-### Napomene za Illustrator
+### Notes for Illustrator
 
-- Pokretanje traje dugo (do par minuta); Wine pri tome čeka na WMI upit – sačekaj pre nego što zaključiš da je
-  zaglavljen.
-- Log ispravke (verzija 3): u podešavanjima kontejnera dodaj promenljivu okruženja `AIFIX_LOG=1`; log se piše u
+- Startup takes a long time (up to a few minutes); Wine waits for a WMI query meanwhile – wait before concluding it
+  is stuck.
+- Fix log (version 3): add the environment variable `AIFIX_LOG=1` in the container settings; the log is written to
   `D:\aifix.log`.
-- **Nemoj** zamenjivati `gdiplus.dll` Microsoftovom verzijom – Illustrator se sa njom ne pokreće.
+- **Do not** replace `gdiplus.dll` with Microsoft's version – Illustrator does not start with it.
 
 ---
 
-## Tehnički uzrok
+## Technical cause
 
-Illustrator crta panele, kontrolnu traku, dijaloge i ikonice u svoje bafere čiji su redovi poravnati na
-16 bajtova i tu dužinu reda navodi (`BITMAP.bmWidthBytes`, stride u `GdipCreateBitmapFromScan0`). Wine-ov
-`CreateBitmapIndirect` **ignoriše `bmWidthBytes`** i čita redove dužine tačno `širina × 4` bajta, pa se kod svake
-širine koja nije deljiva sa 4 svaki red pomeri za 1–3 piksela – otuda dijagonalno iskošenje
+Illustrator draws its panels, control bar, dialogs and icons into its own buffers whose rows are padded to
+16 bytes, and states that row length (`BITMAP.bmWidthBytes`, the stride passed to `GdipCreateBitmapFromScan0`).
+Wine's `CreateBitmapIndirect` **ignores `bmWidthBytes`** and reads rows of exactly `width × 4` bytes, so for every
+width that is not a multiple of 4 each row shifts by 1–3 pixels – hence the diagonal skew
 ([WineHQ bug 49100](https://bugs.winehq.org/show_bug.cgi?id=49100)).
 
-`aifix` je zamenski `msimg32.dll`: samo u procesu `Illustrator.exe` preusmerava `CreateBitmapIndirect`,
-`CreateBitmap`, `SetBitmapBits` i `GdipCreateBitmapFromScan0` Adobe modula i prepakuje bafer na redove tačne
-dužine kada je pozivalac naveo duži red. Sve ostalo prolazi nepromenjeno. Izvorni kod: `tools/aifix/`
-(na granama `illustrator-fix` i `adobefix-final`).
+`aifix` is a replacement `msimg32.dll`: only inside the `Illustrator.exe` process it redirects
+`CreateBitmapIndirect`, `CreateBitmap`, `SetBitmapBits` and `GdipCreateBitmapFromScan0` of Adobe modules and
+repacks a buffer to tightly packed rows when the caller stated a longer row length. Everything else passes through
+unchanged. Source code: `tools/aifix/` (on the `illustrator-fix` and `adobefix-final` branches).
