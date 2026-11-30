@@ -143,7 +143,13 @@ android {
     buildTypes {
         debug {
             minifyEnabled false
-            signingConfig signingConfigs.debug
+            // Sign with the project's stable key when present (CI writes it from secrets), so every build can
+            // update the installed app; otherwise fall back to the machine's random debug key.
+            if (project.rootProject.file('keystore/release.jks').exists()) {
+                signingConfig signingConfigs.release
+            } else {
+                signingConfig signingConfigs.debug
+            }
         }
         release {
             minifyEnabled false

@@ -2,7 +2,7 @@ name: Build aifix (Illustrator display fix)
 
 on:
   push:
-    branches: [illustrator-fix]
+    branches: [bionic-mali-1.2, illustrator-fix]
     paths: ['tools/aifix/**', '.github/workflows/build-aifix.yml']
   workflow_dispatch:
 
