@@ -4,6 +4,9 @@
 
 # Winlator Mali (Bionic Edition)
 
+> **🎨 AdobeFix (Photoshop / Illustrator CC 2015):** verzije i uputstvo za instalaciju korak po korak →
+> **[ADOBE-VERSIONS.md](ADOBE-VERSIONS.md)**
+
 [![Release](https://img.shields.io/badge/Release-1.2.1%20Bionic-blue.svg)](https://github.com/GunaCharanTeja/WinlatorMali/releases)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-orange.svg)](https://developer.android.com)
 [![Architecture](https://img.shields.io/badge/Arch-ARM64--v8a-purple.svg)](https://en.wikipedia.org/wiki/AArch64)
